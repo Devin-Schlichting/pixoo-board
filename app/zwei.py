@@ -4,11 +4,14 @@ from PIL import Image
 from .schau import Schau, jetzt
 
 WARTEN = 20          # so lange haelt das Board eine Anfrage offen, wenn sich nichts aendert
+MIN_HELL = 5         # dunkler geht das Geraet nicht (am echten ausprobiert), darunter werden die Bilder dunkler gerechnet
 STILL = WARTEN + 20  # danach gilt der ESP32 als weg
 
 
-def gif(streifen: Image.Image, tempo: int) -> bytes:
+def gif(streifen: Image.Image, tempo: int, anteil: float = 1) -> bytes:
     """Alle Bilder in ein GIF. Eine gemeinsame Farbtafel, damit nichts flackert."""
+    if anteil < 1:
+        streifen = streifen.point([round(v * anteil) for v in range(256)] * 3)
     if (farben := streifen.getcolors(256)) is not None:   # wenige Farben: jede genau treffen
         nr = {f: i for i, (_, f) in enumerate(farben)}
         p = Image.frombytes("P", streifen.size, bytes(nr[f] for f in streifen.getdata()))
@@ -41,12 +44,13 @@ class Zwei(Schau):
     async def _ausgeben(self, t, uhr, im_popup):
         an, hell = self._licht(t, im_popup)
         pause = self.d["pause"]
-        if self.gebaut != self.version:
-            nr, bild, tempo = self.version, self.bild, self.tempo
-            self.daten = await asyncio.to_thread(gif, bild, tempo)
-            self.gebaut, self.crc = nr, binascii.crc32(self.daten)
-            self.wartet = None if im_popup else (self.crc, uhr)
-        neu = {"an": pause or an, "hell": hell, "art": "uhr" if pause else "bild", "bild": self.crc}
+        ziel = (self.version, min(1, hell / MIN_HELL))
+        if self.gebaut != ziel:
+            wechsel = not self.gebaut or self.gebaut[0] != ziel[0]
+            self.daten = await asyncio.to_thread(gif, self.bild, self.tempo, ziel[1])
+            self.gebaut, self.crc = ziel, binascii.crc32(self.daten)
+            self.wartet = (self.crc, uhr) if wechsel and not im_popup else None
+        neu = {"an": pause or an, "hell": max(MIN_HELL, hell), "art": "uhr" if pause else "bild", "bild": self.crc}
         if neu != self.zustand:
             self.zustand = neu
             self.stand += 1

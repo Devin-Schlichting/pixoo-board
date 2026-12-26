@@ -724,8 +724,11 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
         assert warte_auf(lambda: c.get("status", **nr).json()["bilder"] > 1 and zeigt("er") and Image.open(io.BytesIO(schirm.bilder[-1])).n_frames > 1)
         g = c.get("zustand", **nr).json()["pixoo"]
         c.put("geraet", json={**g, "helligkeit": 1, "name": "Regal"}, **nr)
-        assert warte_auf(lambda: bytes((5, 0, 4, 128, 1)) in schirm.befehle) and c.get("zustand").json()["pixoo"]["helligkeit"] == 60
+        assert warte_auf(lambda: bytes((5, 0, 4, 128, 5)) in schirm.befehle) and c.get("zustand").json()["pixoo"]["helligkeit"] == 60
         assert c.get("zustand").json()["schirme"] == ["", "Regal"]
+        # Unter 5 % kann das Geraet nicht, dann kommen dunklere Bilder: hoechstens ein Fuenftel der Farbwerte
+        hellste = lambda: max(m for _, m in Image.open(io.BytesIO(schirm.bilder[-1])).convert("RGB").getextrema())
+        assert warte_auf(lambda: hellste() == 51)
         # Nachts aus, danach wieder an
         nacht = {"aktiv": True, "von": "00:00", "bis": "23:59", "art": "aus", "helligkeit": 1}
         c.put("geraet", json={**g, "nacht": nacht}, **nr); assert warte_auf(lambda: schirm.befehle[-1] == bytes((5, 0, 7, 1, 0)) or bytes((5, 0, 7, 1, 0)) in schirm.befehle)
