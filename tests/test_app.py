@@ -456,6 +456,8 @@ def test_server_startet(tmp_path, monkeypatch):
         m.sp.daten["folien"] = [{**f, "ort": ort} if f["typ"] in ("wetter", "warnung") else f for f in m.sp.daten["folien"]]
         m.schau.wetter[(53.33, 8.48)] = {"daten": {"messung": "M. ", "quelle": "Q"}, "um": 9e12, "fehler": "", "versuch": 9e12}
         assert c.get("/").status_code == 200 and c.get("/api/zustand").status_code == 200
+        for symbol in ("symbol-180.png", "symbol-192.png"):
+            assert symbol in c.get("/").text and c.get("/" + symbol).headers["content-type"] == "image/png"
         s = c.get("/api/status").json()
     assert {"wetterquelle", "wetter", "kalender", "stand", "folie", "zeit"} <= s.keys()
     assert s["wetterquelle"] and all(q.endswith("Q") for q in s["wetterquelle"].values())
