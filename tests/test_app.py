@@ -670,6 +670,7 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
     monkeypatch.setenv("DATEN", str(tmp_path / "d"))
     sys.modules.pop("app.main", None)
     m = importlib.import_module("app.main")
+    import app.zwei as az; monkeypatch.setattr(az, "WARTEN", 3)
     async def kein_netz(*a, **k):
         raise wetter.WetterFehler("kein Netz")
     monkeypatch.setattr(wetter, "laden", kein_netz)
@@ -719,13 +720,14 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
         c.put("geraet", json={**g, "helligkeit": 1, "name": "Regal"}, **nr)
         assert warte_auf(lambda: bytes((5, 0, 4, 128, 5)) in schirm.befehle) and c.get("zustand").json()["pixoo"]["helligkeit"] == 60
         assert c.get("zustand").json()["schirme"] == ["", "Regal"]
-        # Unter 5 % kann das Geraet nicht, dann kommen dunklere Bilder: hoechstens ein Fuenftel der Farbwerte
+        # Unter 5 % kann das Geraet nicht, dann kommen dunklere Bilder: bei 1 % 60 Prozent der Farbwerte
         hellste = lambda: max(m for _, m in Image.open(io.BytesIO(schirm.bilder[-1])).convert("RGB").getextrema())
-        assert warte_auf(lambda: hellste() == 51)
+        assert warte_auf(lambda: hellste() == 153)
         # Nachts aus, danach wieder an
         nacht = {"aktiv": True, "von": "00:00", "bis": "23:59", "art": "aus", "helligkeit": 1}
-        c.put("geraet", json={**g, "nacht": nacht}, **nr); assert warte_auf(lambda: schirm.befehle[-1] == bytes((5, 0, 7, 1, 0)) or bytes((5, 0, 7, 1, 0)) in schirm.befehle)
-        schirm.befehle.clear(); c.put("geraet", json=g, **nr); assert warte_auf(lambda: bytes((5, 0, 7, 1, 1)) in schirm.befehle)
+        c.put("geraet", json={**g, "nacht": nacht}, **nr); assert warte_auf(lambda: not schirm.an and hellste() == 0)
+        n = len(schirm.befehle); assert warte_auf(lambda: len(schirm.befehle) > n) and warte_auf(lambda: not schirm.an, 1)      # bleibt auch bei der Lebensprobe aus
+        schirm.befehle.clear(); c.put("geraet", json=g, **nr); assert warte_auf(lambda: schirm.an and bytes((5, 0, 7, 1, 1)) in schirm.befehle and hellste() > 200)
         # Pause zeigt seine eigene Uhr, danach kommt das Bild wieder
         n = len(schirm.bilder); c.put("pause", json={"pause": True}, **nr)
         assert warte_auf(lambda: any(x[2:4] == b"\x06\x01" for x in schirm.befehle)) and not c.get("status").json()["pause"]

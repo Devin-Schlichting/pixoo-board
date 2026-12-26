@@ -141,14 +141,13 @@ class Bruecke:
         if self.war.get("uhr") is None:   # der Bildschirm hat keine eigene Zeit
             d.info((2000 + k["zeit"][0], k["zeit"][1], k["zeit"][2], k["zeit"][4], k["zeit"][5], k["zeit"][6], k["zeit"][3] - 1))
             self.war["uhr"] = True
-        if self.war.get("an") != k["an"]:
-            d.befehl(5, 0, 7, 1, 1 if k["an"] else 0)
-            self.war["an"] = k["an"]
-        if self.war.get("hell") != k["hell"]:
-            d.befehl(5, 0, 4, 128, k["hell"])
-            self.war["hell"] = k["hell"]
-        elif self.stand == k["stand"]:    # lange nichts Neues: kurz pruefen, ob der Bildschirm noch da ist
-            d.befehl(5, 0, 4, 128, k["hell"])
+        if k["an"]:
+            if not self.war.get("an"):
+                d.befehl(5, 0, 7, 1, 1)
+            # Ohne Neuigkeiten kommt die Helligkeit noch einmal, um zu pruefen, ob der Bildschirm noch da ist
+            if self.war.get("hell") != k["hell"] or self.stand == k["stand"]:
+                d.befehl(5, 0, 4, 128, k["hell"])
+                self.war["hell"] = k["hell"]
         if k["art"] == "uhr" and self.war.get("art") != "uhr":
             d.befehl(8, 0, 6, 1, 0x40, 255, 255, 255)
             self.bild = -1
@@ -160,6 +159,9 @@ class Bruecke:
             self.bild = k["bild"]
             if not self.geschafft:
                 print("Bild angezeigt")
+        if not k["an"]:                   # ganz zum Schluss, denn andere Befehle wecken ihn wieder auf
+            d.befehl(5, 0, 7, 1, 0)
+        self.war["an"] = k["an"]
         self.war["art"] = k["art"]
         self.stand = k["stand"]
         self.geschafft = True

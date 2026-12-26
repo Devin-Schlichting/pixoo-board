@@ -10,7 +10,7 @@ class Schirm:
     """Der iDotMatrix-Bildschirm, wie er sich am echten Geraet verhalten hat."""
 
     def __init__(self):
-        self.bilder, self.befehle, self.da, self.verbunden = [], [], True, False
+        self.bilder, self.befehle, self.da, self.verbunden, self.an = [], [], True, False, True
 
 
 class UUID:
@@ -51,13 +51,15 @@ def _ble(schirm):
             if p[2:4] == b"\x01\x80":
                 schirm.befehle.append(bytes(p)); return sag(9, 0, 1, 128, 5, 9, 0, 4, 0)
             if len(p) < 16:
-                schirm.befehle.append(bytes(p)); return sag(5, 0, p[2], p[3], 1)
+                schirm.befehle.append(bytes(p))
+                schirm.an = p[4] == 1 if p[2:4] == b"\x07\x01" else True      # jeder andere Befehl weckt ihn
+                return sag(5, 0, p[2], p[3], 1)
             _, art, _, folge, ges, crc, _, platz = struct.unpack("<HBBBIIHB", p[:16])
             self.daten = (self.daten if folge else b"") + p[16:]
             fertig = len(self.daten) == ges
             if fertig:
                 assert platz == 13 and binascii.crc32(self.daten) == crc
-                schirm.bilder.append(self.daten)
+                schirm.bilder.append(self.daten); schirm.an = True
             sag(5, 0, art, 0, 3 if fertig else 1)
     return BLE
 

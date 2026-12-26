@@ -24,6 +24,15 @@ def gif(streifen: Image.Image, tempo: int, anteil: float = 1) -> bytes:
     return b.getvalue()
 
 
+def abdunkeln(hell: int) -> float:
+    """Anteil der Farbwerte unter 5 %. Am echten Geraet bleiben die LEDs bei einem Fuenftel ganz aus,
+    deshalb sanft: 1 % = 0,6 bis 4 % = 0,9."""
+    return 1 if hell >= MIN_HELL else 0.5 + hell / 10
+
+
+SCHWARZ = gif(Image.new("RGB", (64, 64)), 1000)
+
+
 class Zwei(Schau):
     def __init__(self, haupt: Schau):
         super().__init__(haupt.sp, haupt)
@@ -44,13 +53,15 @@ class Zwei(Schau):
     async def _ausgeben(self, t, uhr, im_popup):
         an, hell = self._licht(t, im_popup)
         pause = self.d["pause"]
-        ziel = (self.version, min(1, hell / MIN_HELL))
+        aus = not an and not pause
+        ziel = "aus" if aus else (self.version, abdunkeln(hell))
         if self.gebaut != ziel:
-            wechsel = not self.gebaut or self.gebaut[0] != ziel[0]
-            self.daten = await asyncio.to_thread(gif, self.bild, self.tempo, ziel[1])
+            wechsel = not aus and (not self.gebaut or self.gebaut[0] != ziel[0])
+            # Zum Ausschalten erst ein schwarzes Bild: Selbst wenn ihn etwas weckt, bleibt er dunkel
+            self.daten = SCHWARZ if aus else await asyncio.to_thread(gif, self.bild, self.tempo, ziel[1])
             self.gebaut, self.crc = ziel, binascii.crc32(self.daten)
             self.wartet = (self.crc, uhr) if wechsel and not im_popup else None
-        neu = {"an": pause or an, "hell": max(MIN_HELL, hell), "art": "uhr" if pause else "bild", "bild": self.crc}
+        neu = {"an": pause or an, "hell": MIN_HELL if aus else max(MIN_HELL, hell), "art": "uhr" if pause else "bild", "bild": self.crc}
         if neu != self.zustand:
             self.zustand = neu
             self.stand += 1
@@ -79,7 +90,7 @@ class Zwei(Schau):
                 pass
             self.kontakt = time.time()
         z, daten = self.zustand or {"an": True, "hell": 50, "art": "nichts", "bild": 0}, self.daten
-        if z["art"] != "bild" or not z["an"] or z["bild"] == bild or binascii.crc32(daten) != z["bild"]:
+        if z["art"] != "bild" or z["bild"] == bild or binascii.crc32(daten) != z["bild"]:
             daten = b""
         t = jetzt()
         return {**z, "stand": self.stand, "laenge": len(daten),
