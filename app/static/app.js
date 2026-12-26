@@ -456,7 +456,7 @@ function zeigeGeraet() {
   const p = Z.pixoo;
   $("#f-geraet").ip.value = p.ip; $("#hell").value = p.helligkeit; hellZeigen(p.helligkeit);
   $("#warn").value = Z.warnung.popup;
-  $("#anim").value = p.animation ?? "sofort";
+  $("#anim").value = p.animation ?? "sofort"; $("#wetter-an").checked = p.wetter_bewegt ?? true;
   $("#nacht-an").checked = p.nacht.aktiv; $("#nacht-von").value = p.nacht.von; $("#nacht-bis").value = p.nacht.bis;
   $("#pop-an").checked = Z.popup.aktiv; $("#pop-dauer").value = Z.popup.dauer;
 }
@@ -472,6 +472,7 @@ $("#b-suchen").onclick = e => mitKnopf(e.target, "Suche", async () => {
 });
 $("#warn").onchange = versuche(async e => { Z = await api("PUT", "warnung", {popup: e.target.value}); });
 $("#anim").onchange = versuche(e => geraet({animation: e.target.value}));
+$("#wetter-an").onchange = versuche(e => geraet({wetter_bewegt: e.target.checked}));
 $("#hell").oninput = e => hellZeigen(e.target.value);
 $("#hell").onchange = versuche(e => geraet({helligkeit: +e.target.value}));
 for (const id of ["#nacht-an", "#nacht-von", "#nacht-bis"]) $(id).onchange = versuche(() => {

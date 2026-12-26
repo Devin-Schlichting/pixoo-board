@@ -24,7 +24,8 @@ KATALOG = "https://www.dwd.de/DE/leistungen/met_verfahren_mosmix/mosmix_stations
 DWD = "https://s3.eu-central-1.amazonaws.com/app-prod-static.warnwetter.de/v16/"
 DWD_APP = "https://app-prod-ws.warnwetter.de/v30/stationOverviewExtended"
 STUFEN = ["minor", "moderate", "severe", "extreme"]  # gelb, orange, rot, violett
-NASS = ("thunderstorm", "hail", "snow", "sleet", "rain")
+REGEN = ("drizzle", "rain", "heavy")
+NASS = ("thunderstorm", "hail", "snow", "sleet", *REGEN)
 MAX_ENTFERNUNG = 60  # km; weiter weg ist ein Messwert nicht mehr aussagekraeftig
 FEHLER = (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, IndexError, zipfile.BadZipFile, ET.ParseError)
 log = logging.getLogger("pixoo-board")
@@ -113,7 +114,9 @@ def _stunden_icon(ww: float | None, regen: float | None, wolken: float | None, h
             return "sleet"
         if 70 <= w <= 79 or w in (85, 86):
             return "snow"
-        return "hail" if 87 <= w <= 90 else "rain"
+        if 87 <= w <= 90:
+            return "hail"
+        return "heavy" if regen >= 10 else "rain" if regen >= 2.5 else "drizzle"  # Stufen des DWD je Stunde
     n = wolken or 0
     return "cloudy" if n >= 80 else ("partly-cloudy-" if n >= 25 else "clear-") + ("day" if hell else "night")
 
@@ -168,6 +171,13 @@ async def _mosmix(c: httpx.AsyncClient, st: dict, heute: date) -> list[dict]:
     return [s for s in alt if s["zeit"] < neu[0]["zeit"]] + neu
 
 
+def _regen_staerke(stunden: list[dict]) -> str:
+    mengen = [s.get("precipitation") or 0 for s in stunden]
+    if max(mengen) >= 10 or sum(mengen) >= 20:
+        return "heavy"
+    return "rain" if max(mengen) >= 2.5 or sum(mengen) >= 5 else "drizzle"
+
+
 def _tag_icon(stunden: list[dict]) -> str:
     """Ein Symbol fuer den ganzen Tag. Niederschlag zaehlt nach Tagesmenge, weil leichter
     Regen ueber viele Stunden sonst in keinem einzelnen Stundensymbol auftaucht."""
@@ -178,12 +188,13 @@ def _tag_icon(stunden: list[dict]) -> str:
         return "thunderstorm"
     menge = sum(s.get("precipitation") or 0 for s in stunden)
     chance = [s["precipitation_probability"] for s in stunden if s.get("precipitation_probability") is not None]
-    nass = Counter(i for i in alle if i in NASS)
+    nass = Counter("rain" if i in REGEN else i for i in alle if i in NASS)
     if sum(nass.values()) >= 3 or menge >= 1 and (not chance or max(chance) >= 40):
         if nass:
-            return nass.most_common(1)[0][0]
+            art = nass.most_common(1)[0][0]
+            return _regen_staerke(stunden) if art == "rain" else art
         kalt = [s["temperature"] for s in stunden if (s.get("precipitation") or 0) > 0 and s.get("temperature") is not None]
-        return "snow" if kalt and sum(kalt) / len(kalt) <= 0.5 else "rain"
+        return "snow" if kalt and sum(kalt) / len(kalt) <= 0.5 else _regen_staerke(stunden)
     # Sonst das haeufigste Symbol am Tag (7 bis 20 Uhr)
     tags = [s["icon"].replace("-night", "-day") for s in stunden if s.get("icon") and 7 <= s["_zeit"].hour <= 20]
     return Counter(tags or alle).most_common(1)[0][0]
@@ -207,7 +218,7 @@ def auswerten(stunden: list[dict], heute: date, zone) -> list[dict]:
 
 # Symbolnummern der WarnWetter-App
 DWD_SYMBOL = {1: "clear-day", 2: "partly-cloudy-day", 3: "partly-cloudy-day", 4: "cloudy", 5: "fog", 6: "fog",
-              **dict.fromkeys((7, 8, 9, 10, 11, 18, 19), "rain"), **dict.fromkeys((12, 13, 20, 21), "sleet"),
+              **dict.fromkeys((7, 10, 18), "drizzle"), 8: "rain", **dict.fromkeys((9, 11, 19), "heavy"), **dict.fromkeys((12, 13, 20, 21), "sleet"),
               **dict.fromkeys((14, 15, 16, 22, 23), "snow"), **dict.fromkeys((17, 24, 25), "hail"),
               **dict.fromkeys((26, 27, 28, 29, 30), "thunderstorm"), 31: "wind"}
 

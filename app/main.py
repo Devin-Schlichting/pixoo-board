@@ -66,6 +66,7 @@ class Geraet(BaseModel):
     ip: str = ""
     helligkeit: int = Field(ge=1, le=100)
     animation: Literal["sofort", "grob", "fluessig"] = "sofort"
+    wetter_bewegt: bool = True
     nacht: Nacht
 
     @field_validator("ip")

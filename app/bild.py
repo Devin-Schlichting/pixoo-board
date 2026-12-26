@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
-from . import pegel as pg
+from . import pegel as pg, symbole
 
 B = 64
 _ttf = Path(__file__).parent / "fonts" / "Tiny5.ttf"
@@ -111,64 +111,6 @@ def hell(farbe: str) -> tuple:
 
 
 # ---------- Wettersymbole (20x18) ----------
-def _sonne(d, cx, cy, r, strahlen=True):
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), GELB)
-    if strahlen:
-        a, e, q = r + 2, r + 3, r + 1
-        for x, y, x2, y2 in ((0, -a, 0, -e), (0, a, 0, e), (-a, 0, -e, 0), (a, 0, e, 0),
-                             (q, q, q + 1, q + 1), (-q, q, -q - 1, q + 1), (q, -q, q + 1, -q - 1), (-q, -q, -q - 1, -q - 1)):
-            d.line((cx + x, cy + y, cx + x2, cy + y2), ORANGE)
-
-
-def _mond(d, cx, cy, r, grund=(0, 0, 0)):
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), (240, 230, 160))
-    d.ellipse((cx - r + 4, cy - r - 2, cx + r + 4, cy + r - 2), grund)
-
-
-def _wolke(d, x, y, farbe=(200, 210, 225)):
-    d.ellipse((x + 4, y, x + 11, y + 7), farbe)
-    d.ellipse((x, y + 3, x + 6, y + 9), farbe)
-    d.ellipse((x + 9, y + 2, x + 16, y + 9), farbe)
-    d.rectangle((x + 3, y + 5, x + 13, y + 9), farbe)
-
-
-def symbol(d, x, y, art):
-    dunkel = (130, 142, 165)
-    if art == "clear-day":
-        _sonne(d, x + 9, y + 8, 4)
-    elif art == "clear-night":
-        _mond(d, x + 9, y + 8, 6)
-    elif art == "partly-cloudy-day":
-        _sonne(d, x + 12, y + 6, 4)
-        _wolke(d, x, y + 6)
-    elif art == "partly-cloudy-night":
-        _mond(d, x + 11, y + 5, 5)
-        _wolke(d, x, y + 6)
-    elif art == "fog":
-        for i, (a, b) in enumerate(((3, 15), (0, 12), (4, 18), (1, 14))):
-            d.line((x + a, y + 3 + i * 4, x + b, y + 3 + i * 4), GRAU)
-    elif art == "wind":
-        for a, b, z in ((0, 12, 4), (3, 17, 8), (0, 10, 12)):
-            d.line((x + a, y + z, x + b, y + z), (190, 220, 240))
-            d.line((x + b + 1, y + z - 1, x + b + 1, y + z - 2), (190, 220, 240))
-    elif art in ("rain", "sleet", "snow", "hail", "thunderstorm"):
-        _wolke(d, x + 1, y, dunkel)
-        if art == "thunderstorm":
-            d.line((x + 10, y + 10, x + 7, y + 13), GELB)
-            d.line((x + 7, y + 13, x + 11, y + 13), GELB)
-            d.line((x + 11, y + 13, x + 8, y + 17), GELB)
-        else:
-            for i, (a, z) in enumerate(((4, 12), (9, 13), (14, 12), (6, 16), (12, 16))):
-                if art == "rain" or (art == "sleet" and i % 2 == 0):
-                    d.line((x + a, y + z, x + a - 1, y + z + 1), BLAU)
-                else:
-                    d.point((x + a, y + z), WEISS)
-                    if art == "hail":
-                        d.point((x + a + 1, y + z), WEISS)
-    else:
-        _wolke(d, x + 1, y + 4)
-
-
 def _temp_farbe(t):
     return (110, 190, 255) if t <= 0 else TUERKIS if t < 12 else GELB if t < 25 else ORANGE
 
@@ -195,7 +137,15 @@ def hinweis(kopf: str, text: str, farbe=GRAU) -> list[Image.Image]:
     return [f.bild]
 
 
-def wetter(daten: dict, ort: str, ansicht: str, heute: date) -> list[Image.Image]:
+def wetter_bewegt(daten: dict, ort: str, ansicht: str, heute: date) -> list[Image.Image]:
+    """Alle Phasen untereinander in einem Bild, wie bei einem GIF."""
+    streifen = Image.new("RGB", (B, B * symbole.PHASEN))
+    for p in range(symbole.PHASEN):
+        streifen.paste(wetter(daten, ort, ansicht, heute, p)[0], (0, B * p))
+    return [streifen]
+
+
+def wetter(daten: dict, ort: str, ansicht: str, heute: date, phase: int = symbole.STAND) -> list[Image.Image]:
     ort = ort.split(" (")[0]   # ohne Ortsnamen rueckt der Inhalt nach oben
     f = Flaeche()
     tage = [t for t in daten["tage"] if t["datum"] >= heute.isoformat()]
@@ -205,7 +155,7 @@ def wetter(daten: dict, ort: str, ansicht: str, heute: date) -> list[Image.Image
             x, m = i * 22, i * 22 + 9
             tag = date.fromisoformat(t["datum"])
             f.text(m, 13 if ort else 5, "Heute" if tag == heute else TAGE[tag.weekday()], WEISS, mitte=True)
-            symbol(f.d, x, 21 if ort else 17, t["icon"])
+            symbole.zeichne(f.bild, x, 21 if ort else 17, t["icon"], phase)
             for y, wert, farbe in ((42, t["max"], _temp_farbe(t["max"])), (51, t["min"], GRAU)):
                 z = _grad(wert)
                 f.gross(m + 1 - gross_breite(z, 1) // 2, y, z, farbe, 1)
@@ -219,7 +169,7 @@ def wetter(daten: dict, ort: str, ansicht: str, heute: date) -> list[Image.Image
     t = daten["temperatur"]
     if t is None and tage:
         t = tage[0]["max"]
-    symbol(f.d, 3, 16 if ort else 10, daten["icon"])
+    symbole.zeichne(f.bild, 3, 16 if ort else 10, daten["icon"], phase)
     if t is not None:
         s = _grad(t)
         gr = 1 if gross_breite(s) > 40 else 2

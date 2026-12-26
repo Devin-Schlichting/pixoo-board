@@ -97,7 +97,7 @@ def test_wetter():
     st = [{"zeit": datetime(2026, 12, 26, h, tzinfo=Z), "temperature": h / 2 - 3, "icon": "rain" if 9 < h < 14 else "cloudy",
            "precipitation_probability": None if h < 16 else h, "precipitation": 0} for h in range(24)]
     t = wetter.auswerten(st, date(2026, 12, 26), Z)
-    assert t == [{"datum": "2026-12-26", "min": -3.0, "max": 8.5, "regen": 23, "icon": "rain"}]
+    assert t == [{"datum": "2026-12-26", "min": -3.0, "max": 8.5, "regen": 23, "icon": "drizzle"}]
     assert len(wetter.auswerten(st[22:], date(2026, 12, 26), Z)) == 1   # auch spaet abends gibt es "heute"
     w = {"temperatur": 8.7, "icon": "cloudy", "wind": 18.4, "tage": t}
     for a in ("jetzt", "tage"):
@@ -115,8 +115,9 @@ def test_texte(t):
         assert bild.breite(z) <= 58
 
 
-def test_diashow(s, monkeypatch):
+def test_diashow(s, monkeypatch, request):
     p = FalscherPixoo()
+    request.addfinalizer(lambda: (p.s.shutdown(), p.s.server_close()))
     s.d["pixoo"]["ip"] = "127.0.0.1"
     o = s.d["folien"][0]["ort"]
     s.wetter[(o["lat"], o["lon"])] = {"daten": {"temperatur": 5, "wind": 10, "icon": "cloudy", "tage": []}, "um": sm.time.time(), "fehler": "", "versuch": 0}
@@ -356,7 +357,9 @@ def test_tagessymbol():
         return [{"icon": icon, "precipitation": mm[h % len(mm)], "precipitation_probability": chance, "temperature": t,
                  "_zeit": datetime(2026, 12, 27, h, tzinfo=Z)} for h in range(24)]
     brake = [.3, .4, .4, .4, .4, .2, .1, 0, .2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .3, .2, .3, .4, .5]  # echter 27.12.: App zeigt Regen
-    assert wetter._tag_icon(tag(brake)) == "rain"
+    assert wetter._tag_icon(tag(brake)) == "drizzle"
+    assert wetter._tag_icon(tag([.5])) == "rain" and wetter._tag_icon(tag([0, 0, 0, 12])) == "heavy"
+    assert [wetter._stunden_icon(61, r, 90, True) for r in (.4, 1, 3, 11)] == ["cloudy", "drizzle", "rain", "heavy"]
     assert wetter._tag_icon(tag(brake, t=-3)) == "snow"
     assert wetter._tag_icon(tag([0, 0, 0, 0, 0, 0, 0, .1])) == "partly-cloudy-day"
     assert wetter._tag_icon(tag([0], "clear-day")) == "clear-day"
@@ -392,7 +395,7 @@ def test_mosmix_und_alles_zusammen(monkeypatch):
     kmz = (Path(__file__).parent / "mosmix_beispiel.kmz").read_bytes()
     st = wetter.mosmix_lesen(kmz, 51.97, 7.63)
     assert st[0]["zeit"].isoformat() == "2023-04-12T10:00:00+00:00" and -20 < st[0]["temperature"] < 40 and len(st) > 200
-    assert {x["icon"] for x in st} <= {"clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night", "cloudy", "rain", "fog", "snow", "sleet", "hail", "thunderstorm"}
+    assert {x["icon"] for x in st} <= {"clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night", "cloudy", "drizzle", "rain", "heavy", "fog", "snow", "sleet", "hail", "thunderstorm"}
     assert wetter._hell(53, 8, datetime(2026, 12, 26, 12, tzinfo=Z)) and not wetter._hell(53, 8, datetime(2026, 12, 26, 17, tzinfo=Z))
     jetzt = datetime(2023, 4, 12, 14, 5, tzinfo=Z)
     class Uhr(datetime):
@@ -424,7 +427,7 @@ def test_mosmix_und_alles_zusammen(monkeypatch):
     assert (b["temperatur"], round(b["wind"])) == (9.5, 18)
     assert b["messung"] == "Temperatur gemessen in Bremerhaven (23 km), Wind in Brake (3 km). " and b["quelle"] == "Vorhersage vom DWD für Elsfleth (11 km), wie in der WarnWetter-App." and b["tage"][0]["max"] == 8.5
     e = asyncio.run(wetter.laden(53.23748, 8.45664, Z))
-    assert (e["tage"][0]["min"], e["tage"][0]["max"], e["tage"][0]["icon"]) == (5.7, 8.5, "rain") and "WarnWetter" in e["quelle"]
+    assert (e["tage"][0]["min"], e["tage"][0]["max"], e["tage"][0]["icon"]) == (5.7, 8.5, "drizzle") and "WarnWetter" in e["quelle"]
     assert not any("brightsky" in u or "open-meteo" in u for u in urls)
     weg.add("warnwetter")     # ohne App-Werte zaehlt die naechste Station
     assert asyncio.run(wetter.laden(53.33, 8.48, Z))["quelle"] == "Vorhersage vom DWD für Brake (3 km)."
@@ -547,3 +550,34 @@ def test_sturmflut_meldung(tmp_path, monkeypatch):
     neu._warnung_melden(); assert not neu.popup_liste
     neu.pegel["brake"]["fehler"] = "weg"; neu._warnung_melden(); assert neu.d["warn_gezeigt"]
     s.d["warnung"]["popup"] = "aus"; s._warnung_melden(); assert len(s.popup_liste) == 1
+
+
+def test_wetter_bewegt(tmp_path, request):
+    from app import symbole
+    from PIL import Image, ImageChops
+    arten = ("clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night", "cloudy", "fog", "wind", "drizzle", "rain", "heavy", "sleet", "snow", "hail", "thunderstorm")
+    assert set(wetter.DWD_SYMBOL.values()) | set(wetter.NASS) <= set(arten)
+    for a in arten:
+        ph = []
+        for p in range(symbole.PHASEN):
+            im = Image.new("RGB", (40, 40)); symbole.zeichne(im, 10, 10, a, p); ph.append(im)
+            x, y, x2, y2 = im.getbbox()
+            assert x >= 9 and y >= 9 and x2 <= 30 and y2 <= 30, (a, p, im.getbbox())
+        assert any(ImageChops.difference(ph[0], x).getbbox() for x in ph[1:]), a
+    p = FalscherPixoo()
+    request.addfinalizer(lambda: (p.s.shutdown(), p.s.server_close()))
+    s = sm.Schau(Speicher(str(tmp_path)))
+    s.d["pixoo"] |= {"ip": "127.0.0.1", "animation": "fluessig"}
+    s.d["folien"] = s.d["folien"][:1]
+    o, tag = s.d["folien"][0]["ort"], sm.jetzt().date().isoformat()
+    s.wetter[(o["lat"], o["lon"])] = {"daten": {"temperatur": 5, "wind": 10, "icon": "rain", "tage": [{"datum": tag, "min": 1, "max": 2, "regen": 3, "icon": "snow"}]}, "um": sm.time.time(), "fehler": "", "versuch": 0}
+    async def lauf(n):
+        for _ in range(n):
+            await s.schritt(); await asyncio.sleep(.1)
+    asyncio.run(lauf(12))
+    assert s.bild.height == 576 and s.tempo == 330 and s.live and s.verbunden
+    g = [b for b in p.befehle if b["Command"] == "Draw/SendHttpGif"]
+    assert len(g) >= 3 and all(b["PicNum"] == 1 for b in g)       # Einzelbilder, kein Ladebildschirm
+    s.d["pixoo"]["wetter_bewegt"] = False
+    n = len(p.bilder); asyncio.run(lauf(6))
+    assert s.bild.height == 64 and not s.live and len(p.bilder) == n + 1

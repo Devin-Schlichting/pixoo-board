@@ -3,7 +3,7 @@ import asyncio, calendar, json, logging, os, time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image
-from . import bild, divoom, kalender, pegel, wetter
+from . import bild, divoom, kalender, pegel, symbole, wetter
 from .medien import Medien
 from .pixoo import Pixoo, PixooFehler, verkleinern
 
@@ -42,6 +42,7 @@ class Schau:
         self.vorschau_versuch = {}
         self.runde = {}       # Folien-ID -> wievieltes eigenes Bild (Ansicht "alle")
         self.art, self.tempo = ("bild",), 0
+        self.gezeichnet = {}  # Folien-ID -> (Stand, bewegtes Wetterbild)
         self.sp = speicher
         self.pixoo = Pixoo()
         self.index, self.seite, self.bis = -1, 0, 0.0
@@ -304,7 +305,14 @@ class Schau:
                 return bild.hinweis("Wetter", "Bitte einen Ort wählen"), False
             e = self.wetter.get((f["ort"]["lat"], f["ort"]["lon"]))
             if e and e["daten"] and time.time() - e["um"] < WETTER_MAX_ALT:
-                return bild.wetter(e["daten"], f["ort"]["name"] if f.get("ort_zeigen", True) else "", f["ansicht"], t.date()), False
+                name = f["ort"]["name"] if f.get("ort_zeigen", True) else ""
+                if not self.d["pixoo"].get("wetter_bewegt", True):
+                    return bild.wetter(e["daten"], name, f["ansicht"], t.date()), False
+                # Neun Bilder zu zeichnen dauert, deshalb nur bei neuen Daten
+                merk = (e["um"], name, f["ansicht"], t.date())
+                if self.gezeichnet.get(f["id"], (None,))[0] != merk:
+                    self.gezeichnet[f["id"]] = (merk, bild.wetter_bewegt(e["daten"], name, f["ansicht"], t.date()))
+                return self.gezeichnet[f["id"]][1], False
             return bild.hinweis("Wetter", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
         if f["typ"] == "pegel":
             e = self.pegel.get(f["ansicht"])
@@ -436,6 +444,8 @@ class Schau:
                     art = ("medium", f["ansicht"])
             elif f and f["typ"] == "bild" and (m := self.medium(f)):
                 art, tempo = ("medium", m["id"]), m["tempo"]
+            elif f and f["typ"] == "wetter" and neu.height > 64:
+                art, tempo = ("medium", "wetter"), symbole.TEMPO
         if art != self.art or neu.size != self.bild.size or neu.tobytes() != self.bild.tobytes():
             self.bild, self.art, self.tempo = neu, art, tempo
             self.version += 1
@@ -504,7 +514,8 @@ class Schau:
 
     def _live_noetig(self, neu, p) -> bool:
         """Lohnt es sich, die Animation Bild fuer Bild zu zeigen, statt sie erst ganz zu laden?"""
-        modus, n = p.get("animation", "sofort"), self.bild.height // 64
+        # Wetter immer scharf und ohne Ladezeit, egal was fuer GIFs eingestellt ist
+        modus, n = "sofort" if self.art[1] == "wetter" else p.get("animation", "sofort"), self.bild.height // 64
         if n < 2 or modus == "fluessig":
             return False
         if self.live and self.live["was"] == neu and self.live["modus"] == modus:
