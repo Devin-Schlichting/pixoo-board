@@ -43,6 +43,8 @@ oder `docker-compose.yml`, muss man einmal von Hand `git pull` und `docker compo
 - Weser: Wasserstand am Pegel Brake von PEGELONLINE (WSV), Hoch- und Niedrigwasser und Sturmfluten aus der amtlichen
   Wasserstandsvorhersage des BSH ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.de), eigene Darstellung).
   Höhen über Pegelnull. Nicht für die Navigation und nicht als einzige Warnung benutzen.
+- Lieferando-Bestellung (unter „Gerät“): Ein kleines Skript im eigenen Google-Konto liest die Bestellmail und gibt nur Restaurant
+  und Uhrzeit weiter. Der Link der Web-App ist geheim und liegt nur im Docker-Volume. Lieferzeit und Fahrer sind nicht zu sehen.
 - Die Erinnerungen-App von Apple lässt sich nicht verbinden. Erinnerungen legst du hier in der App an.
 - „Diashow anhalten“ gibt den Pixoo wieder für die Divoom-App frei. Solange kommen auch keine Erinnerungen.
 - Die Datei `.env` mit `ADRESSE=0.0.0.0` gibt die Seite fürs Heimnetz frei (Handy). Ohne sie geht es nur an diesem PC.

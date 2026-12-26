@@ -605,3 +605,36 @@ def test_symbole_ueberall(tmp_path):
     assert s.bild.height == 576 and s.popup_bild is not None
     s.d["pixoo"]["wetter_bewegt"] = False
     assert s._meldung(lambda **p: bild.popup("Müll", "8", **p)).height == 64 and s.bauen(s.d["folien"][0])[0][0].height == 64
+
+
+def test_bestellung(tmp_path, monkeypatch):
+    import httpx, importlib, sys
+    from fastapi.testclient import TestClient
+    from app import bestellung
+    link = "https://script.google.com/macros/s/AKfycbTest_1234567890-abcdef/exec"
+    jetzt = sm.time.time()
+    antwort = [httpx.Response(200, json={"pixoo": 1, "bestellung": {"zeit": (jetzt - 720) * 1000, "restaurant": "Roma &amp; Söhne"}})]
+    echt = httpx.AsyncClient
+    monkeypatch.setattr(bestellung.httpx, "AsyncClient", lambda **k: echt(transport=httpx.MockTransport(lambda r: antwort[0])))
+    b = asyncio.run(bestellung.laden(link))
+    assert b["restaurant"] == "Roma & Söhne" and bestellung.aktiv(b, jetzt) and not bestellung.aktiv(b, jetzt + 5400) and not bestellung.aktiv(None, jetzt)
+    for x in ("http://10.0.0.1/exec", "https://script.google.com.boese.de/macros/s/AKfycbTest_1234567890/exec", link + "?x"):
+        with pytest.raises(bestellung.BestellFehler): asyncio.run(bestellung.laden(x))
+    async def nix(*a, **k): raise wetter.WetterFehler("x")
+    monkeypatch.setattr(wetter, "laden", nix); monkeypatch.setattr(wetter, "warnungen", nix)
+    monkeypatch.setenv("DATEN", str(tmp_path)); sys.modules.pop("app.main", None)
+    m = importlib.import_module("app.main")
+    with TestClient(m.app) as c:
+        gut, antwort[0] = antwort[0], httpx.Response(200, text="<html>Anmelden</html>")
+        assert c.put("/api/bestellung", json={"link": link}).status_code == 502 and not m.sp.daten["bestellung"]
+        antwort[0] = gut
+        z = c.put("/api/bestellung", json={"link": link}).json()
+        assert z["bestellung"] is True and link not in str(z)
+        f = [x for x in z["folien"] if x["typ"] == "bestellung"]
+        assert len(f) == 1 and f[0]["leer_ueberspringen"]
+        nr = m.sp.daten["folien"].index(f[0])
+        assert nr in m.schau._aktive()
+        assert c.get(f"/api/folien/{f[0]['id']}/bild.png").status_code == 200 and link not in c.get("/api/status").text
+        m.schau.bestellung["daten"] = None
+        assert nr not in m.schau._aktive()          # ohne Bestellung nicht zu sehen
+        assert c.delete("/api/bestellung").json()["bestellung"] is False

@@ -31,6 +31,7 @@ def standard() -> dict:
         "erinnerungen": [],
         "medien": [],
         "divoom": None,
+        "bestellung": None,
     }
 
 
@@ -62,6 +63,7 @@ class Speicher:
         d["stand"] = self.stand
         d.pop("warn_gezeigt", None)
         d["divoom"] = {"benutzer": d["divoom"]["benutzer"]} if d["divoom"] else None
+        d["bestellung"] = bool(d["bestellung"])  # der Link ist geheim
         for k in d["kalender"]:
             k.pop("passwort", None)
             if k["typ"] == "ics":

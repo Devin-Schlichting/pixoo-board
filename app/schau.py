@@ -3,7 +3,7 @@ import asyncio, calendar, json, logging, os, time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image
-from . import bild, divoom, kalender, pegel, symbole, wetter
+from . import bestellung, bild, divoom, kalender, pegel, symbole, wetter
 from .medien import Medien
 from .pixoo import Pixoo, PixooFehler, verkleinern
 
@@ -12,7 +12,7 @@ log = logging.getLogger("pixoo-board")
 ZONE = ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
 WETTER_ALLE, KALENDER_ALLE, WARNUNG_ALLE = 15 * 60, 5 * 60, 5 * 60
 WETTER_MAX_ALT = 3 * 3600
-PEGEL_ALLE = 3 * 60
+PEGEL_ALLE = BESTELLUNG_ALLE = 3 * 60
 
 
 def jetzt() -> datetime:
@@ -64,6 +64,7 @@ class Schau:
         self.warnungen = {}   # (lat, lon) -> {liste, um, fehler, versuch}
         self.wetter = {}      # (lat, lon) -> {daten, um, fehler, versuch}
         self.pegel = {}       # Pegel -> {daten, um, fehler, versuch}
+        self.bestellung = {"daten": None, "fehler": "", "versuch": 0}
         self.termine = {}     # Quellen-ID -> {liste, um, fehler, versuch}
         self.wecken = asyncio.Event()
         self.merkdatei = speicher.pfad.parent / "wetter.json"
@@ -133,6 +134,19 @@ class Schau:
                 self._wetter_merken()
             except pegel.PegelFehler as x:
                 e["fehler"] = str(x)
+
+    async def _bestellung_holen(self):
+        e = self.bestellung
+        if not self.d["bestellung"]:
+            e.update(daten=None, fehler="", versuch=0)
+            return
+        if time.time() - e["versuch"] < BESTELLUNG_ALLE or not any(f["typ"] == "bestellung" and f["aktiv"] for f in self.d["folien"]):
+            return
+        e["versuch"] = time.time()
+        try:
+            e["daten"], e["fehler"] = await bestellung.laden(self.d["bestellung"]), ""
+        except bestellung.BestellFehler as x:
+            e["fehler"] = str(x)
 
     async def _warnungen_holen(self):
         orte = {(f["ort"]["lat"], f["ort"]["lon"]): f["ort"].get("hoehe") or 0
@@ -218,7 +232,7 @@ class Schau:
 
     async def daten_schleife(self):
         while True:
-            for holen in (self._wetter_holen, self._pegel_holen, self._warnungen_holen, self._termine_holen, self._vorschau_holen):
+            for holen in (self._wetter_holen, self._pegel_holen, self._warnungen_holen, self._termine_holen, self._bestellung_holen, self._vorschau_holen):
                 try:
                     await holen()
                 except Exception:
@@ -310,6 +324,9 @@ class Schau:
                 return self._bewegt(f["id"], (e["um"], name, f["ansicht"], t.date()),
                                     lambda **p: bild.wetter(e["daten"], name, f["ansicht"], t.date(), **p)), False
             return bild.hinweis("Wetter", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
+        if f["typ"] == "bestellung":
+            b = self.bestellung["daten"] if bestellung.aktiv(self.bestellung["daten"], t.timestamp()) else None
+            return self._bewegt(f["id"], (repr(b), t.replace(second=0, microsecond=0)), lambda **p: bild.bestellung(b, t, **p)), not b
         if f["typ"] == "pegel":
             e = self.pegel.get(f["ansicht"])
             if e and e["daten"] and time.time() - e["um"] < WETTER_MAX_ALT:
