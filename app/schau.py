@@ -487,15 +487,19 @@ class Schau:
                     self.verbunden, self.fehler = True, ""
                 return
             self.war_pause = False
-            an = im_popup or not in_nacht(p["nacht"], t)
+            # Nachts aus oder nur dunkel. Meldungen kommen immer in normaler Helligkeit.
+            nacht = not im_popup and in_nacht(p["nacht"], t)
+            dunkel = nacht and p["nacht"].get("art") == "dunkel"
+            an = not nacht or dunkel
+            hell = min(p["helligkeit"], p["nacht"].get("helligkeit", 1)) if dunkel else p["helligkeit"]
             if not an:
                 self.live = None
             if an != self.schirm_an:
                 await self.pixoo.anzeige(an)
                 self.schirm_an = an
-            if self.hell != p["helligkeit"]:
-                await self.pixoo.helligkeit(p["helligkeit"])
-                self.hell = p["helligkeit"]
+            if self.hell != hell:
+                await self.pixoo.helligkeit(hell)
+                self.hell = hell
             roh = self.bild.tobytes()
             neu = (self.art, b"" if self.art[0] == "divoom" else roh)
             # Jede Minute auffrischen, falls der Pixoo neu gestartet oder umgeschaltet wurde.

@@ -127,9 +127,9 @@ function standText() {
   if (!S.verbunden) return ["Verbinde mit dem Pixoo", false];
   if (S.pause) return ["Angehalten. Der Pixoo zeigt sein normales Zifferblatt.", false];
   if (S.popup) return ["Zeigt gerade eine Erinnerung", false];
-  if (S.nacht) return ["Nachts ausgeschaltet", false];
+  if (S.nacht === "aus") return ["Nachts ausgeschaltet", false];
   const f = Z.folien.find(f => f.id === S.folie);
-  return ["Verbunden, zeigt " + (f ? titel(f) : "Uhr") + (S.seiten > 1 ? `, Seite ${S.seite + 1} von ${S.seiten}` : ""), false];
+  return [(S.nacht ? "Nachts abgedunkelt, zeigt " : "Verbunden, zeigt ") + (f ? titel(f) : "Uhr") + (S.seiten > 1 ? `, Seite ${S.seite + 1} von ${S.seiten}` : ""), false];
 }
 async function status() {
   try {
@@ -457,7 +457,7 @@ function zeigeGeraet() {
   $("#f-geraet").ip.value = p.ip; $("#hell").value = p.helligkeit; hellZeigen(p.helligkeit);
   $("#warn").value = Z.warnung.popup;
   $("#anim").value = p.animation ?? "sofort"; $("#wetter-an").checked = p.wetter_bewegt ?? true;
-  $("#nacht-an").checked = p.nacht.aktiv; $("#nacht-von").value = p.nacht.von; $("#nacht-bis").value = p.nacht.bis;
+  $("#nacht-an").checked = p.nacht.aktiv; $("#nacht-von").value = p.nacht.von; $("#nacht-bis").value = p.nacht.bis; nachtZeigen(p.nacht.art ?? "aus", p.nacht.helligkeit ?? 1);
   $("#pop-an").checked = Z.popup.aktiv; $("#pop-dauer").value = Z.popup.dauer;
 }
 $("#f-geraet").onsubmit = async e => {
@@ -475,8 +475,14 @@ $("#anim").onchange = versuche(e => geraet({animation: e.target.value}));
 $("#wetter-an").onchange = versuche(e => geraet({wetter_bewegt: e.target.checked}));
 $("#hell").oninput = e => hellZeigen(e.target.value);
 $("#hell").onchange = versuche(e => geraet({helligkeit: +e.target.value}));
-for (const id of ["#nacht-an", "#nacht-von", "#nacht-bis"]) $(id).onchange = versuche(() => {
-  if ($("#nacht-von").value && $("#nacht-bis").value) return geraet({nacht: {aktiv: $("#nacht-an").checked, von: $("#nacht-von").value, bis: $("#nacht-bis").value}});
+function nachtZeigen(art, w) {
+  $("#nacht-art").value = art; $("#nacht-regler").hidden = art !== "dunkel";
+  $("#nacht-hell").value = w; $("#nacht-wert").textContent = w + " %"; $("#nacht-hell").style.setProperty("--anteil", (w - 1) / 49 * 100 + "%");
+}
+$("#nacht-hell").oninput = e => nachtZeigen("dunkel", e.target.value);
+for (const id of ["#nacht-an", "#nacht-von", "#nacht-bis", "#nacht-art", "#nacht-hell"]) $(id).onchange = versuche(() => {
+  if ($("#nacht-von").value && $("#nacht-bis").value) return geraet({nacht: {aktiv: $("#nacht-an").checked, von: $("#nacht-von").value, bis: $("#nacht-bis").value,
+    art: $("#nacht-art").value, helligkeit: +$("#nacht-hell").value}});
 });
 $("#b-pause").onclick = versuche(() => api("PUT", "pause", {pause: !S.pause}));
 $("#b-weiter").onclick = versuche(() => api("POST", "weiter"));

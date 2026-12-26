@@ -60,6 +60,8 @@ class Nacht(BaseModel):
     aktiv: bool
     von: Uhrzeit
     bis: Uhrzeit
+    art: Literal["aus", "dunkel"] = "aus"
+    helligkeit: int = Field(1, ge=1, le=100)
 
 
 class Geraet(BaseModel):
@@ -142,7 +144,7 @@ def status():
     orte |= {f["id"]: (schau.pegel.get(f["ansicht"]) or {}).get("fehler", "") for f in d["folien"] if f["typ"] == "pegel"}
     return {"stand": sp.stand, "bilder": schau.bild.height // 64, "tempo": schau.tempo, "ladezeit": schau.ladezeit, "version": schau.version, "folie": schau.folie_id, "seite": schau.seite, "seiten": schau.seiten,
             "popup": schau.popup_bild is not None, "pause": d["pause"],
-            "nacht": in_nacht(d["pixoo"]["nacht"], jetzt()),
+            "nacht": d["pixoo"]["nacht"].get("art", "aus") if in_nacht(d["pixoo"]["nacht"], jetzt()) else "",
             "ip": d["pixoo"]["ip"], "verbunden": schau.verbunden, "fehler": schau.fehler,
             "kalender": quellen, "wetter": orte,
             "wetterquelle": _quellen(d["folien"]), "programm": update.VERSION, "zeit": jetzt().strftime("%Y-%m-%dT%H:%M")}

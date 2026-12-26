@@ -156,8 +156,11 @@
         <label class="breit">Aufwendige Animationen <select id="anim"><option value="sofort">Sofort und scharf, etwas ruckelig</option><option value="grob">Sofort und flüssiger, dafür gröber</option><option value="fluessig">Scharf und flüssig, dafür mit Ladezeit</option></select></label>
       </div>
       <div class="kasten">
-        <h2>Nachts ausschalten</h2>
-        <label class="haken breit"><input type="checkbox" id="nacht-an"> Anzeige nachts ausschalten. Fällige Erinnerungen leuchten trotzdem kurz auf.</label>
+        <h2>Nachtmodus</h2>
+        <label class="haken breit"><input type="checkbox" id="nacht-an"> Nachts ausschalten oder abdunkeln. Fällige Erinnerungen und Warnungen leuchten trotzdem kurz normal hell auf.</label>
+        <label class="breit">Was soll nachts passieren? <select id="nacht-art"><option value="aus">Bildschirm ganz aus</option><option value="dunkel">Bildschirm an, aber dunkel</option></select></label>
+        <label class="breit regler" id="nacht-regler">Helligkeit nachts <output id="nacht-wert"></output>
+          <input type="range" id="nacht-hell" min="1" max="50"></label>
         <label>Von <input type="time" id="nacht-von"></label>
         <label>Bis <input type="time" id="nacht-bis"></label>
       </div>

@@ -617,3 +617,30 @@ def test_bestellung_aufraeumen(tmp_path):
     b = Speicher(str(tmp_path))
     assert "bestellung" not in b.daten and b.daten["folien"] == vorher
     assert "geheim" not in (tmp_path / "einstellungen.json").read_text("utf-8")
+
+
+def test_nachtmodus(tmp_path, monkeypatch, request):
+    p = FalscherPixoo()
+    request.addfinalizer(lambda: (p.s.shutdown(), p.s.server_close()))
+    s = sm.Schau(Speicher(str(tmp_path)))
+    s.d["folien"] = [f for f in s.d["folien"] if f["typ"] == "uhr"]
+    s.d["pixoo"] |= {"ip": "127.0.0.1", "helligkeit": 80, "nacht": {"aktiv": True, "von": "22:00", "bis": "06:00"}}
+    uhr = [datetime(2026, 12, 26, 21, 0, tzinfo=Z)]
+    monkeypatch.setattr(sm, "jetzt", lambda: uhr[0])
+    def schritt():
+        n = len(p.befehle); asyncio.run(s.schritt()); assert s.verbunden, s.fehler
+        return {b["Command"]: b for b in p.befehle[n:]}
+    assert schritt()["Channel/SetBrightness"]["Brightness"] == 80
+    uhr[0] = datetime(2026, 12, 26, 23, 0, tzinfo=Z)
+    assert schritt()["Channel/OnOffScreen"]["OnOff"] == 0                     # wie bisher: ganz aus
+    s.d["pixoo"]["nacht"] |= {"art": "dunkel", "helligkeit": 1}
+    b = schritt()
+    assert b["Channel/OnOffScreen"]["OnOff"] == 1 and b["Channel/SetBrightness"]["Brightness"] == 1 and "Draw/SendHttpGif" in b
+    s.popup_liste.append(("x", bild.popup("Müll", "8")))
+    assert schritt()["Channel/SetBrightness"]["Brightness"] == 80             # Meldung normal hell
+    s.popup_bis = 0
+    assert schritt()["Channel/SetBrightness"]["Brightness"] == 1
+    s.d["pixoo"]["helligkeit"], s.d["pixoo"]["nacht"]["helligkeit"] = 10, 40  # nachts nie heller als am Tag
+    assert schritt()["Channel/SetBrightness"]["Brightness"] == 10
+    uhr[0] = datetime(2026, 12, 27, 7, 0, tzinfo=Z); s.d["pixoo"]["helligkeit"] = 80
+    assert schritt()["Channel/SetBrightness"]["Brightness"] == 80

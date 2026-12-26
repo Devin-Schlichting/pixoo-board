@@ -46,6 +46,9 @@ aside :focus-visible{box-shadow:none;outline-offset:3px}
 input[type=range]{appearance:none;width:100%;padding:0;border:0;min-height:36px;margin:0;background:linear-gradient(var(--gelb),var(--gelb)) no-repeat left center/var(--anteil,50%) 6px,linear-gradient(#3a4478,#3a4478) no-repeat center/100% 6px;cursor:pointer}
 input[type=range]::-webkit-slider-thumb{appearance:none;width:24px;height:24px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 4px #0006}
 input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:#fff;border:0}
+.kasten input[type=range]{display:block;background:linear-gradient(var(--blau),var(--blau)) no-repeat left center/var(--anteil,50%) 6px,linear-gradient(var(--linie),var(--linie)) no-repeat center/100% 6px}
+.kasten input[type=range]::-webkit-slider-thumb{background:var(--blau)}
+.kasten input[type=range]::-moz-range-thumb{background:var(--blau)}
 /* Alle Haekchen sind Schalter */
 input[type=checkbox]{appearance:none;flex:none;width:46px;height:28px;min-height:0;padding:0;margin:0;border:0;border-radius:14px;cursor:pointer;background:radial-gradient(circle at center,#fff 10px,transparent 10.7px) no-repeat -9px 0/46px 28px var(--rand);transition:background-position .14s,background-color .14s}
 input[type=checkbox]:checked{background-color:var(--blau);background-position:9px 0}
