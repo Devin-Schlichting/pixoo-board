@@ -168,7 +168,6 @@ function zeigeSchirme() {
   $("#pop-wo").textContent = `Diese Einstellung gilt für „${schirmName(schirm)}“. Die Erinnerungen selbst gelten für beide Bildschirme.`;
   $("#k-zwei").hidden = schirm === 1; $("#f-geraet").hidden = $("#d-pixoo").hidden = schirm !== 1;
   document.querySelectorAll(".nur-pixoo").forEach(e => { e.hidden = schirm !== 1; });
-  $("#hell").min = $("#nacht-hell").min = schirm === 1 ? 1 : 5;   // dunkler kann der iDotMatrix nicht
 }
 const wechsle = versuche(async n => {
   const alt = schirm; schirm = n;

@@ -46,7 +46,7 @@ class Zwei(Schau):
             self.daten = await asyncio.to_thread(gif, bild, tempo)
             self.gebaut, self.crc = nr, binascii.crc32(self.daten)
             self.wartet = None if im_popup else (self.crc, uhr)
-        neu = {"an": pause or an, "hell": max(5, hell), "art": "uhr" if pause else "bild", "bild": self.crc}
+        neu = {"an": pause or an, "hell": hell, "art": "uhr" if pause else "bild", "bild": self.crc}
         if neu != self.zustand:
             self.zustand = neu
             self.stand += 1

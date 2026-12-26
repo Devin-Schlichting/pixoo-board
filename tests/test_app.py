@@ -724,7 +724,7 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
         assert warte_auf(lambda: c.get("status", **nr).json()["bilder"] > 1 and zeigt("er") and Image.open(io.BytesIO(schirm.bilder[-1])).n_frames > 1)
         g = c.get("zustand", **nr).json()["pixoo"]
         c.put("geraet", json={**g, "helligkeit": 1, "name": "Regal"}, **nr)
-        assert warte_auf(lambda: bytes((5, 0, 4, 128, 5)) in schirm.befehle) and c.get("zustand").json()["pixoo"]["helligkeit"] == 60
+        assert warte_auf(lambda: bytes((5, 0, 4, 128, 1)) in schirm.befehle) and c.get("zustand").json()["pixoo"]["helligkeit"] == 60
         assert c.get("zustand").json()["schirme"] == ["", "Regal"]
         # Nachts aus, danach wieder an
         nacht = {"aktiv": True, "von": "00:00", "bis": "23:59", "art": "aus", "helligkeit": 1}
