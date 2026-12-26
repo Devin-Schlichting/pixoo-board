@@ -1,0 +1,5 @@
+*
+!app
+!start.py
+!requirements.txt
+**/__pycache__

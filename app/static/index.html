@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141a3a">
+<title>Pixoo-Board</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23182048' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23ffc828' d='M1 1h3v3H1z'/%3E%3Cpath fill='%2346aaff' d='M5 1h2v1H5zM5 3h2v1H5zM1 5h6v1H1zM1 7h4v1H1z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<div class="rahmen">
+  <aside>
+    <h1>Pixoo-Board</h1>
+    <div class="pult">
+      <div class="buehne">
+        <canvas id="schein" width="128" height="128" aria-hidden="true"></canvas>
+        <canvas id="led" width="640" height="640" role="img" aria-label="Aktuelles Bild auf dem Pixoo"></canvas>
+      </div>
+      <div class="steuer">
+        <p id="stand" class="stand" role="status"></p>
+        <div class="reihe knopfreihe">
+          <button id="b-pause" class="haupt"></button>
+          <button id="b-weiter">Weiter</button>
+        </div>
+        <label class="regler">Helligkeit <output id="hell-wert"></output>
+          <input type="range" id="hell" min="1" max="100"></label>
+      </div>
+    </div>
+  </aside>
+  <main>
+    <nav role="tablist" aria-label="Bereiche">
+      <button role="tab" data-tab="folien">Diashow</button>
+      <button role="tab" data-tab="bilder">Bilder</button>
+      <button role="tab" data-tab="divoom">Divoom</button>
+      <button role="tab" data-tab="erinnerungen">Erinnerungen</button>
+      <button role="tab" data-tab="kalender">Kalender</button>
+      <button role="tab" data-tab="geraet">Gerät</button>
+    </nav>
+    <section id="t-folien" role="tabpanel">
+      <ol id="folien"></ol>
+      <div class="reihe neu">
+        <span>Folie hinzufügen</span>
+        <button data-neu="wetter">Wetter</button><button data-neu="warnung">Unwetterwarnung</button><button data-neu="kalender">Kalender</button>
+        <button data-neu="erinnerungen">Erinnerungen</button><button data-neu="uhr">Uhr</button><button id="b-zubild">Bild oder GIF</button>
+      </div>
+    </section>
+    <section id="t-bilder" role="tabpanel" hidden>
+      <div class="kasten">
+        <h2>Eigene Bilder und GIFs</h2>
+        <p class="breit">GIF, PNG, JPG oder WebP. Alles wird auf 64 mal 64 Pixel gebracht. Lange GIFs werden auf 40 Einzelbilder gekürzt.</p>
+        <label class="haken breit"><input type="checkbox" id="m-ganz"> Ganzes Bild zeigen, auch wenn dann ein schwarzer Rand bleibt</label>
+        <input type="file" id="m-datei" accept="image/gif,image/png,image/jpeg,image/webp" multiple hidden>
+        <div class="reihe breit"><button class="haupt" id="m-waehlen">Bilder auswählen</button>
+        <button id="m-alle">Alle abwechselnd zeigen</button></div>
+      </div>
+      <ul id="m-liste" class="galerie"></ul>
+    </section>
+    <section id="t-divoom" role="tabpanel" hidden>
+      <form id="f-suche" class="suche" role="search">
+        <input id="d-suche" type="search" maxlength="60" aria-label="Divoom-Galerie durchsuchen" placeholder="Bilder suchen, zum Beispiel cat oder christmas">
+        <button class="haupt">Suchen</button>
+      </form>
+      <div class="reihe leiste">
+        <select id="d-kat" aria-label="Kategorie"></select>
+        <select id="d-sort" aria-label="Sortierung"><option value="false">Beliebteste zuerst</option><option value="true">Neueste zuerst</option></select>
+        <button id="d-zurueck" hidden>Suche beenden</button>
+      </div>
+      <ul id="d-bilder" class="galerie"></ul>
+      <button id="d-mehr" hidden>Mehr laden</button>
+      <div class="kasten unten">
+        <h2>Meine Divoom-Bilder</h2>
+        <p class="breit">Bilder mit Herz und eigene Uploads aus der Divoom-App. Das geht auch ohne Anmeldung.</p>
+        <button id="d-laden">Meine Bilder laden</button>
+        <div class="breit" id="d-liste"></div>
+      </div>
+      <div class="kasten">
+        <h2>Zifferblätter und Zufallsbilder</h2>
+        <p class="breit">Diese Folien stellt der Pixoo selbst zusammen, deshalb ohne Vorschau.</p>
+        <div class="breit reihe" id="d-bereiche"></div>
+        <label>Art der Zifferblätter <select id="u-art"><option value="">Bitte wählen</option></select></label>
+        <ul id="u-liste" class="liste breit"></ul>
+        <button id="u-mehr" hidden>Mehr laden</button>
+      </div>
+      <form id="f-divoom" class="kasten">
+        <h2>Divoom-Konto</h2>
+        <p class="breit">Brauchst du nur für die Kategorie „Von Leuten, denen ich folge“ und um sehr weit zu blättern. Suche und Galerie gehen auch ohne.</p>
+        <label>E-Mail <input name="benutzer" type="email" required autocomplete="off"></label>
+        <label>Passwort <input name="passwort" type="password" required autocomplete="off"></label>
+        <button class="haupt">Anmelden</button>
+      </form>
+      <div id="d-konto" class="kasten" hidden>
+        <h2>Divoom-Konto</h2>
+        <p id="d-wer"></p>
+        <button id="d-ab" class="weg">Bei Divoom abmelden</button>
+      </div>
+    </section>
+    <section id="t-erinnerungen" role="tabpanel" hidden>
+      <form id="f-er" class="kasten">
+        <label class="breit">Woran erinnern? <input name="text" maxlength="200" required placeholder="Müll rausbringen"></label>
+        <label>Wann? <input name="zeit" type="datetime-local" required></label>
+        <label>Wiederholen <select name="wiederholung"><option value="keine">Nicht</option><option value="taeglich">Täglich</option><option value="woechentlich">Wöchentlich</option><option value="monatlich">Monatlich</option></select></label>
+        <button class="haupt" id="er-speichern">Erinnerung anlegen</button>
+        <button type="button" id="er-abbruch" hidden>Abbrechen</button>
+      </form>
+      <ul id="er-liste" class="liste"></ul>
+      <div class="kasten">
+        <label class="haken breit"><input type="checkbox" id="pop-an"> Zur eingestellten Zeit groß anzeigen und die Diashow dafür unterbrechen</label>
+        <label>Dauer in Sekunden <input type="number" id="pop-dauer" min="5" max="600"></label>
+      </div>
+    </section>
+    <section id="t-kalender" role="tabpanel" hidden>
+      <div id="kal-liste"></div>
+      <div class="kasten" id="testbox">
+        <p>Noch kein Kalender verbunden? Sieh dir mit Beispielen an, wie es auf dem Pixoo aussieht.</p>
+        <button id="b-test">Testeinträge anlegen</button>
+      </div>
+      <form id="f-icloud" class="kasten">
+        <h2>Apple Kalender verbinden</h2>
+        <p class="breit">Du brauchst ein app-spezifisches Passwort. Das erstellst du auf
+          <a href="https://account.apple.com" target="_blank" rel="noreferrer">account.apple.com</a>
+          unter „Anmelden und Sicherheit“. Dein normales Apple-Passwort funktioniert hier nicht.</p>
+        <label>Apple-Account (E-Mail) <input name="benutzer" type="email" required autocomplete="off"></label>
+        <label>App-spezifisches Passwort <input name="passwort" type="password" required autocomplete="off" placeholder="xxxx-xxxx-xxxx-xxxx"></label>
+        <button class="haupt">Verbinden</button>
+      </form>
+      <form id="f-link" class="kasten">
+        <h2>Anderen Kalender per Link hinzufügen</h2>
+        <p class="breit">Für Müllabfuhr, Feiertage, Google oder freigegebene Kalender. Der Link beginnt mit https:// oder webcal://.</p>
+        <label>Name <input name="name" required maxlength="60" placeholder="Müllabfuhr"></label>
+        <label>Link <input name="url" required placeholder="https://…/kalender.ics"></label>
+        <button>Hinzufügen</button>
+      </form>
+    </section>
+    <section id="t-geraet" role="tabpanel" hidden>
+      <form id="f-geraet" class="kasten">
+        <h2>Verbindung</h2>
+        <p class="breit">Die IP-Adresse steht in der Divoom-App in den Geräte-Einstellungen. „Suchen“ fragt den Divoom-Server, welche Geräte in deinem Netz angemeldet sind.</p>
+        <label>IP-Adresse des Pixoo <input name="ip" inputmode="decimal" placeholder="192.168.178.50"></label>
+        <div class="reihe knoepfe"><button class="haupt">Speichern</button>
+        <button type="button" id="b-suchen">Suchen</button></div>
+        <div id="funde" class="breit reihe"></div>
+      </form>
+      <div class="kasten">
+        <h2>Unwetterwarnungen</h2>
+        <p class="breit">Gilt, wenn eine Unwetter-Folie in der Diashow ist. Das Board fragt alle 5 Minuten beim Wetterdienst nach. Verlass dich nicht allein darauf, zum Beispiel wenn der PC aus ist.</p>
+        <label class="breit">Neue Warnung groß anzeigen <select id="warn"><option value="schwer">Nur bei Unwetter (rot und violett)</option><option value="alle">Bei jeder Warnung</option><option value="aus">Nie</option></select></label>
+      </div>
+      <div class="kasten">
+        <h2>Animationen</h2>
+        <p class="breit">Der Pixoo braucht für jedes feine Einzelbild etwa 0,3 Sekunden. Grobe Pixelbilder sind immer sofort da.</p>
+        <label class="breit">Aufwendige Animationen <select id="anim"><option value="sofort">Sofort und scharf, etwas ruckelig</option><option value="grob">Sofort und flüssiger, dafür gröber</option><option value="fluessig">Scharf und flüssig, dafür mit Ladezeit</option></select></label>
+      </div>
+      <div class="kasten">
+        <h2>Nachts ausschalten</h2>
+        <label class="haken breit"><input type="checkbox" id="nacht-an"> Anzeige nachts ausschalten. Fällige Erinnerungen leuchten trotzdem kurz auf.</label>
+        <label>Von <input type="time" id="nacht-von"></label>
+        <label>Bis <input type="time" id="nacht-bis"></label>
+      </div>
+      <div class="kasten" id="up">
+        <h2>Updates</h2>
+        <p class="breit" id="up-text"></p>
+        <p class="breit neues" id="up-neu" hidden></p>
+        <div class="reihe breit"><button class="haupt" id="up-los" hidden></button>
+        <button id="up-suche">Nach Updates suchen</button></div>
+      </div>
+      <p class="quellen">Wetter, Vorhersage und Warnungen: Datenbasis Deutscher Wetterdienst, eigene Bearbeitung.</p>
+    </section>
+  </main>
+</div>
+<div id="meldung" role="alert"></div>
+<script src="app.js"></script>
+</body>
+</html>

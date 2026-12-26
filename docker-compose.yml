@@ -1,0 +1,16 @@
+name: pixoo-board
+services:
+  pixoo-board:
+    build: .
+    container_name: pixoo-board
+    restart: unless-stopped
+    ports:
+      # Nur auf diesem PC erreichbar. Fuer Handy und andere Geraete in .env: ADRESSE=0.0.0.0
+      - "${ADRESSE:-127.0.0.1}:${PORT:-8064}:8064"
+    environment:
+      TZ: Europe/Berlin
+    volumes:
+      # Einstellungen und Kalender-Zugang
+      - pixoo-daten:/data
+volumes:
+  pixoo-daten:

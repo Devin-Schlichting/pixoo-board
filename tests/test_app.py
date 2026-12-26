@@ -1,0 +1,486 @@
+import asyncio, os, sys, tempfile
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+os.environ.update(DATEN=tempfile.mkdtemp(), TEST="1", TZ="Europe/Berlin")
+sys.path[:0] = [str(Path(__file__).parent.parent), str(Path(__file__).parent)]
+import icalendar, pytest
+from falscher_pixoo import FalscherPixoo
+from app import bild, kalender, schau as sm, wetter
+from app.speicher import Speicher
+Z = ZoneInfo("Europe/Berlin")
+
+ICS = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:x
+BEGIN:VEVENT
+UID:1
+DTSTART;TZID=Europe/Berlin:20261005T080000
+DTEND;TZID=Europe/Berlin:20261005T093000
+RRULE:FREQ=WEEKLY;BYDAY=MO
+EXDATE;TZID=Europe/Berlin:20261228T080000
+SUMMARY:Berufsschule
+END:VEVENT
+BEGIN:VEVENT
+UID:2
+DTSTART;VALUE=DATE:20261224
+DTEND;VALUE=DATE:20261227
+SUMMARY:Weihnachten
+END:VEVENT
+BEGIN:VEVENT
+UID:3
+DTSTART:20261226T170000Z
+DTEND:20261226T193000Z
+SUMMARY:Essen
+END:VEVENT
+BEGIN:VEVENT
+UID:4
+STATUS:CANCELLED
+DTSTART:20261226T100000Z
+DTEND:20261226T110000Z
+SUMMARY:Abgesagt
+END:VEVENT
+BEGIN:VEVENT
+UID:5
+DTSTART;TZID=Europe/Berlin:20261226T220000
+DTEND;TZID=Europe/Berlin:20261227T020000
+SUMMARY:Party
+END:VEVENT
+END:VCALENDAR"""
+
+
+@pytest.fixture
+def s(tmp_path):
+    return sm.Schau(Speicher(str(tmp_path)))
+
+
+def test_termine(s, monkeypatch):
+    t = datetime(2026, 12, 26, 16, 0, tzinfo=Z)
+    l = kalender.termine_aus(icalendar.Calendar.from_ical(ICS), t.date(), t.date() + timedelta(days=12), Z, "#ff0000")
+    s.termine = {"a": {"liste": l, "um": 1, "fehler": "", "versuch": 0}}
+    d = dict(s._kalender_tage("zwei", t))
+    assert [(e["zeit"], e["titel"]) for e in d[date(2026, 12, 26)]] == [("", "Weihnachten"), ("18:00-20:30", "Essen"), ("22:00", "Party")]
+    assert [(e["zeit"], e["titel"]) for e in d[date(2026, 12, 27)]] == [("bis 02:00", "Party")]
+    w = dict(s._kalender_tage("woche", t))
+    assert w[date(2026, 12, 28)] == []          # Serientermin faellt an dem Tag aus
+    assert [e["titel"] for e in dict(s._kalender_tage("heute", t.replace(hour=23)))[t.date()]] == ["Weihnachten", "Party"]
+    assert any(x["titel"] == "Berufsschule" and x["start"].date() == date(2027, 1, 4) for x in l)
+
+
+def test_erinnerungen(s, monkeypatch):
+    zeit = [datetime(2026, 12, 26, 17, 59, tzinfo=Z)]
+    monkeypatch.setattr(sm, "jetzt", lambda: zeit[0])
+    s.geprueft = zeit[0]
+    s.d["erinnerungen"] = [
+        {"id": "a", "text": "Müll", "zeit": "2026-12-26T18:00", "tag": 26, "wiederholung": "taeglich", "erledigt": False},
+        {"id": "b", "text": "Alt", "zeit": "2026-12-20T18:00", "tag": 20, "wiederholung": "keine", "erledigt": False}]
+    zeit[0] += timedelta(minutes=2)
+    s._erinnerungen_pruefen(zeit[0])
+    s._erinnerungen_pruefen(zeit[0])
+    assert [p[0] for p in s.popup_liste] == ["a"]
+    heute, morgen = s._erinnerung_tage("zwei", zeit[0])
+    assert [e["zeit"] for e in heute[1]] == ["20.12. 18:00", "18:01"[:0] + "18:00"]
+    assert [e["titel"] for e in morgen[1]] == ["Müll"]
+    zeit[0] += timedelta(days=1)
+    s._erinnerungen_pruefen(zeit[0])
+    assert s.d["erinnerungen"][0]["zeit"] == "2026-12-27T18:00"
+
+
+def test_monatsende_und_nacht():
+    a = sm.naechste(datetime(2027, 1, 31, 8), "monatlich", 31)
+    assert a.day == 28 and sm.naechste(a, "monatlich", 31).day == 31
+    n = {"aktiv": True, "von": "23:00", "bis": "06:30"}
+    assert [sm.in_nacht(n, datetime(2026, 1, 1, h)) for h in (22, 23, 3, 7)] == [False, True, True, False]
+
+
+def test_wetter():
+    st = [{"zeit": datetime(2026, 12, 26, h, tzinfo=Z), "temperature": h / 2 - 3, "icon": "rain" if 9 < h < 14 else "cloudy",
+           "precipitation_probability": None if h < 16 else h, "precipitation": 0} for h in range(24)]
+    t = wetter.auswerten(st, date(2026, 12, 26), Z)
+    assert t == [{"datum": "2026-12-26", "min": -3.0, "max": 8.5, "regen": 23, "icon": "rain"}]
+    assert len(wetter.auswerten(st[22:], date(2026, 12, 26), Z)) == 1   # auch spaet abends gibt es "heute"
+    w = {"temperatur": 8.7, "icon": "cloudy", "wind": 18.4, "tage": t}
+    for a in ("jetzt", "tage"):
+        mit, ohne = (bild.wetter(w, o, a, date(2026, 12, 26))[0] for o in ("Brake", ""))
+        assert mit.size == (64, 64) and mit.crop((0, 0, 64, 8)).getbbox() and not ohne.crop((0, 0, 64, 4)).getbbox()
+
+
+@pytest.mark.parametrize("t", ["🎄🎄", "", "Donaudampfschifffahrtsgesellschaftskapitän", "a\nb", "Łódź", "漢字"])
+def test_texte(t):
+    e = [{"zeit": "08:00", "titel": t, "farbe": (9, 9, 9)}]
+    tage = [(date(2026, 12, 26) + timedelta(days=i), e * 9) for i in range(7)]
+    assert len(bild.liste(tage[:1], date(2026, 12, 26), bild.BLAU, "x")) > 1
+    bild.woche(tage, date(2026, 12, 26), bild.BLAU); bild.popup(t, "8")
+    for z in bild.umbrechen(bild.sauber(t), 58, 2):
+        assert bild.breite(z) <= 58
+
+
+def test_diashow(s, monkeypatch):
+    p = FalscherPixoo()
+    s.d["pixoo"]["ip"] = "127.0.0.1"
+    o = s.d["folien"][0]["ort"]
+    s.wetter[(o["lat"], o["lon"])] = {"daten": {"temperatur": 5, "wind": 10, "icon": "cloudy", "tage": []}, "um": sm.time.time(), "fehler": "", "versuch": 0}
+    uhr = [1000.0]
+    monkeypatch.setattr(sm.time, "monotonic", lambda: uhr[0])
+
+    async def lauf():
+        folge = []
+        for _ in range(450):
+            await s.schritt()
+            f = s._folie()["typ"]
+            if not folge or folge[-1][0] != f:
+                folge.append([f, uhr[0]])
+            uhr[0] += 1
+        return folge
+    f = asyncio.run(lauf())
+    assert s.verbunden, s.fehler
+    # Leere Erinnerungen werden uebersprungen
+    assert [x[0] for x in f[:4]] == ["wetter", "kalender", "uhr", "wetter"]
+    assert f[1][1] - f[0][1] == 10
+    assert len(p.bilder) > 40 and not any(b["Command"] == "Draw/SendHttpGif" and b["PicID"] > 32 for b in p.befehle)
+    s.d["pause"] = True
+    n = len(p.bilder)
+    asyncio.run(asyncio.wait_for(_neu(s), 5))
+    assert p.befehle[-1] == {"Command": "Channel/SetIndex", "SelectIndex": 0} and len(p.bilder) == n
+
+
+async def _neu(s):
+    s.pixoo = sm.Pixoo(); s.pixoo.ip = "127.0.0.1"   # neue Ereignisschleife braucht neuen HTTP-Client
+    await s.schritt()
+
+
+def _gif(n, dauer, groesse=(64, 64)):
+    import io
+    from PIL import Image
+    b = [Image.new("RGB", groesse, (i * 3 % 256, 90, 255 - i)) for i in range(n)]
+    p = io.BytesIO(); b[0].save(p, "GIF", save_all=True, append_images=b[1:], duration=dauer, loop=0)
+    return p.getvalue()
+
+
+def test_medien(s, tmp_path):
+    from app.medien import MedienFehler
+    m = s.medien.neu("lang", _gif(80, 50, (200, 100)), False)
+    assert (m["anzahl"], m["tempo"]) == (40, 100) and s.medien.streifen(m["id"]).size == (64, 2560)
+    assert s.medien.neu("kurz", _gif(3, 200), True)["tempo"] == 200
+    with pytest.raises(MedienFehler):
+        s.medien.neu("x", b"<svg>", False)
+    s.medien.weg(m["id"])
+    assert not (s.medien.ordner / f"{m['id']}.gif").exists()
+
+
+def test_bilder_in_der_schau(s, monkeypatch):
+    p = FalscherPixoo(8099)
+    s.pixoo.setze_ip("127.0.0.1:8099"); s.d["pixoo"]["ip"] = "127.0.0.1:8099"
+    s.d["medien"] = [s.medien.neu("a", _gif(5, 100), False), s.medien.neu("b", _gif(1, 100), False)]
+    def f(i, typ, ansicht): return {"id": i, "typ": typ, "ansicht": ansicht, "aktiv": True, "dauer": 5, "ort": None, "leer_ueberspringen": False, "name": "Katze"}
+    s.d["folien"] = [f("1", "bild", "alle"), f("2", "divoom", "favoriten"), f("3", "divoom", "datei:group1/M00/x"), f("4", "uhr", "")]
+    uhr = [1000.0]
+    monkeypatch.setattr(sm.time, "monotonic", lambda: uhr[0])
+
+    async def lauf():
+        for _ in range(45):
+            await s.schritt(); assert s.verbunden, s.fehler
+            uhr[0] += 1
+    asyncio.run(lauf())
+    b = [(x["Command"], x.get("PicNum"), x.get("PicOffset"), x.get("FileId"), x.get("Index")) for x in p.befehle]
+    g = "Draw/SendHttpGif"
+    assert [x[2] for x in b if x[1] == 5][:5] == [0, 1, 2, 3, 4]
+    assert ("Channel/CloudIndex", None, None, None, 1) in b and ("Draw/SendRemote", None, None, "group1/M00/x", None) in b
+    # Zweite Runde zeigt das zweite eigene Bild
+    zweite = b.index(("Draw/SendRemote", None, None, "group1/M00/x", None))
+    assert [x for x in b[zweite:] if x[0] == g][1][1] == 1
+
+
+def _divoom_datei(art, bilder, tempo=80):
+    """Gegenstueck zum Entschluesseln, nur fuer Tests."""
+    import lzallright
+    from struct import pack
+    from Crypto.Cipher import AES
+    def kacheln(b):
+        n = b.width // 16
+        return b"".join(b.crop((x * 16, y * 16, x * 16 + 16, y * 16 + 16)).tobytes() for y in range(n) for x in range(n))
+    aes = lambda d: AES.new(b"78hrey23y28ogs89", AES.MODE_CBC, b"1234567890123456").encrypt(d + b"\0" * (-len(d) % 16))
+    n = bilder[0].width // 16
+    if art == 9:
+        return bytes([9, 0]) + pack(">H", tempo) + aes(b"".join(map(kacheln, bilder)))
+    lzo = lambda b: bytes(lzallright.LZOCompressor().compress(kacheln(b)))
+    if art == 17:
+        d = lzo(bilder[0]); return pack(">BBBI", 17, n, n, len(d)) + aes(d)
+    if art == 18:
+        return pack(">BBHBB", 18, len(bilder), tempo, n, n) + aes(b"".join(pack(">I", len(x)) + x for x in map(lzo, bilder)))
+    aus = pack(">BBHBB", 26, len(bilder), tempo, n, n)
+    for b in bilder:
+        roh = kacheln(b); punkte = [roh[i:i + 3] for i in range(0, len(roh), 3)]
+        pal = sorted(set(punkte)); bits = (len(pal) - 1).bit_length(); z = 0
+        for i, p in enumerate(punkte): z |= pal.index(p) << i * bits
+        d = bytes([0] * 5 + [12, len(pal) % 256, 0]) + b"".join(pal) + z.to_bytes((4096 * bits + 7) // 8, "little")
+        aus += pack(">I", len(d)) + d
+    return aus
+
+
+@pytest.mark.parametrize("art,groesse,anzahl", [(9, 16, 3), (17, 32, 1), (17, 64, 1), (18, 32, 4), (18, 64, 2), (26, 64, 2)])
+@pytest.mark.parametrize("farben", [1, 2, 5, 16, 100, 256])
+def test_divoom_format(art, groesse, anzahl, farben):
+    import random
+    from PIL import Image
+    from app import divoom
+    r = random.Random(farben); pal = [(i, 255 - i, i * 7 % 256) for i in range(farben)]
+    bilder = []
+    for _ in range(anzahl):
+        b = Image.new("RGB", (groesse, groesse)); b.putdata([r.choice(pal) for _ in range(groesse ** 2)]); bilder.append(b)
+    roh = _divoom_datei(art, bilder)
+    aus, tempo = divoom.entschluesseln(roh)
+    assert [x.tobytes() for x in aus] == [x.resize((64, 64), 0).tobytes() for x in bilder]
+    assert tempo == (1000 if art == 17 else 80)
+    for kaputt in (roh[:20], b"\x63" + roh[1:], b""):
+        with pytest.raises(divoom.DivoomFehler):
+            divoom.entschluesseln(kaputt)
+    ref = Path("/home/claude/ref/ax")
+    if ref.exists() and groesse == 64 and farben > 1:  # Gegenprobe mit apixoo
+        import io; sys.path.insert(0, str(ref)); from apixoo.pixel_bean_decoder import PixelBeanDecoder
+        p = PixelBeanDecoder.decode_stream(io.BytesIO(roh))
+        assert [tuple(p._palettes[i]) for z in p._frames_data[0] for i in z] == list(aus[0].getdata())
+
+
+def test_divoom_aus_eigenem_speicher(s):
+    from PIL import Image
+    p = FalscherPixoo(8098)
+    s.pixoo.setze_ip("127.0.0.1:8098"); s.d["pixoo"]["ip"] = "127.0.0.1:8098"
+    b = [Image.new("RGB", (64, 64), (i // 2 * 5, 0, 99)) for i in range(60)]  # je zwei gleiche Bilder hintereinander
+    datei = "group1/M00/a/b"
+    s.vorschau._speichern(s.vorschau._pfad(datei), _divoom_datei(26, b, 100))
+    streifen, tempo = s.vorschau.fertig(datei)
+    assert streifen.height <= 64 * 40 and abs(streifen.height // 64 * tempo - 6000) <= 40
+    s.d["pixoo"]["animation"] = "fluessig"
+    s.d["folien"] = [{"id": "1", "typ": "divoom", "ansicht": "datei:" + datei, "name": "x", "aktiv": True, "dauer": 5, "ort": None, "leer_ueberspringen": False}]
+    asyncio.run(s.schritt())
+    assert s.verbunden and s.ladezeit["bilder"] == len(p.bilder) == streifen.height // 64
+    assert not any(x["Command"] == "Draw/SendRemote" for x in p.befehle)
+
+
+def test_live_und_verkleinern(s, monkeypatch):
+    import random
+    from PIL import Image
+    from app.pixoo import verkleinern
+    r = random.Random(1)
+    def rausch(n): b = Image.new("RGB", (n, n)); b.putdata([(r.randrange(256),) * 3 for _ in range(n * n)]); return b
+    for n in (16, 32, 64):
+        g = rausch(n).resize((64, 64), 0).tobytes()
+        assert verkleinern([g, g])[0] == n
+    p = FalscherPixoo(8097)
+    s.pixoo.setze_ip("127.0.0.1:8097"); s.d["pixoo"]["ip"] = "127.0.0.1:8097"
+    m = {"id": "m", "name": "m", "anzahl": 12, "tempo": 100}
+    st = Image.new("RGB", (64, 64 * 12))
+    for i in range(12): st.paste(rausch(64), (0, 64 * i))
+    st.save(s.medien.ordner / "m.png"); s.d["medien"] = [m]
+    s.d["folien"] = [{"id": "1", "typ": "bild", "ansicht": "m", "name": "", "aktiv": True, "dauer": 5, "ort": None, "leer_ueberspringen": False},
+                     {"id": "2", "typ": "uhr", "ansicht": "", "name": "", "aktiv": True, "dauer": 5, "ort": None, "leer_ueberspringen": False}]
+    uhr = [1000.0]
+    monkeypatch.setattr(sm.time, "monotonic", lambda: uhr[0])
+    async def lauf():
+        for _ in range(90):
+            await s.schritt(); assert s.verbunden, s.fehler
+            uhr[0] += 0.05
+    asyncio.run(lauf())
+    b = [x for x in p.befehle if x["Command"] == "Draw/SendHttpGif"]
+    assert s.live and all(x["PicNum"] == 1 for x in b) and len({x["PicData"] for x in b}) == 12
+    async def grob():
+        s.pixoo = sm.Pixoo(); s.pixoo.ip = "127.0.0.1:8097"; s.d["pixoo"]["animation"] = "grob"
+        await s.schritt()
+    asyncio.run(grob())
+    assert p.befehle[-1]["PicWidth"] == 32 and s.live["modus"] == "grob"
+    async def rest():
+        s.pixoo = sm.Pixoo(); s.pixoo.ip = "127.0.0.1:8097"
+        uhr[0] += 5; await s.schritt()
+    asyncio.run(rest())
+    assert s.live is None and s._folie()["typ"] == "uhr"
+
+
+def test_warnungen(s, monkeypatch):
+    zeit = [datetime(2026, 12, 26, 18, 0, tzinfo=Z)]
+    monkeypatch.setattr(sm, "jetzt", lambda: zeit[0])
+    def a(ereignis, stufe, **k):
+        return {"event_de": ereignis, "severity": stufe, "onset": "2026-12-26T23:00:00+00:00", "expires": "2026-12-27T05:00:00+00:00", "status": "actual", **k}
+    roh = [a("WINDBÖEN", "minor"), a("SCHWERES GEWITTER mit ORKANBÖEN", "severe")]
+    antwort = [roh]
+    async def holen(lat, lon, hoehe, zone):
+        if antwort[0] is None: raise wetter.WetterFehler("weg")
+        return [{"ereignis": wetter._ereignis(x["event_de"]), "stufe": x["severity"], "vorab": False, "von": datetime(2026, 12, 27, 0, tzinfo=Z),
+                 "bis": datetime(2026, 12, 27, 6, tzinfo=Z)} for x in sorted(antwort[0], key=lambda x: x["severity"], reverse=True)]
+    monkeypatch.setattr(wetter, "warnungen", holen)
+    f = {"id": "w", "typ": "warnung", "ansicht": "", "name": "", "aktiv": True, "dauer": 5, "ort": {"name": "Brake", "lat": 1, "lon": 2}, "leer_ueberspringen": True}
+    s.d["folien"] = [f]
+    def runde():
+        for e in s.warnungen.values(): e["versuch"] = 0
+        asyncio.run(s._warnungen_holen()); n = len(s.popup_liste); s.popup_liste.clear(); return n
+    assert runde() == 1 and runde() == 0        # nur das Unwetter, und nur einmal
+    assert [w["ereignis"] for w in s._gueltig((1, 2))] == ["Schweres Gewitter mit Orkanböen", "Windböen"]
+    seiten, leer = s.bauen(f); assert len(seiten) == 2 and not leer
+    antwort[0] = None; runde(); antwort[0] = roh
+    assert runde() == 0                          # Stoerung loest keine doppelte Meldung aus
+    s.d["warnung"]["popup"] = "alle"; assert runde() == 1
+    zeit[0] += timedelta(hours=13); assert s.bauen(f)[1]   # abgelaufen
+    antwort[0] = []; runde(); assert s.bauen(f)[1]
+    s.warnungen[(1, 2)].update(um=0, fehler="weg"); assert not s.bauen(f)[1]  # keine falsche Entwarnung
+
+
+def test_dwd_direkt(monkeypatch):
+    import httpx, time as zeit_
+    def ms(h): return int(datetime(2026, 12, 27, h, tzinfo=Z).timestamp() * 1000)
+    brake = [53.2, 8.3, 53.4, 8.3, 53.4, 8.6, 53.2, 8.6]
+    def w(ereignis, level, von, bis, p=brake, **k):
+        return {"event": ereignis, "level": level, "start": ms(von), "end": ms(bis), "isVorabinfo": False, "regions": [{"polygon": p, **k}]}
+    liste = [w("WINDBÖEN", 2, 0, 6), w("WINDBÖEN", 2, 5, 9), w("STURMBÖEN", 3, 0, 6, altitudeStart=1000), w("ORKAN", 5, 0, 6, [50, 8, 51, 8, 51, 9, 50, 9])]
+    now = [w("starkes Gewitter", 4, 1, 2)]
+    e = wetter.dwd_auswerten([{"warnings": liste}, {"warnings": now}], 53.33, 8.48, 2, Z)
+    assert [(x["ereignis"], x["stufe"], x["von"].hour, x["bis"].hour) for x in e] == [("starkes Gewitter", "severe", 1, 2), ("Windböen", "minor", 0, 9)]
+    assert len(wetter.dwd_auswerten([{"warnings": liste}], 53.33, 8.48, 1200, Z)) == 2
+    alt = [False]
+    def antwort(r):
+        if r.headers.get("if-none-match") == "x":
+            return httpx.Response(304)
+        return httpx.Response(200, headers={"etag": "x"}, json={"time": (zeit_.time() - (9000 if alt[0] else 60)) * 1000, "warnings": liste if "gemeinde" in str(r.url) else now})
+    echt = httpx.AsyncClient
+    monkeypatch.setattr(wetter.httpx, "AsyncClient", lambda **k: echt(transport=httpx.MockTransport(antwort)))
+    wetter._puffer.clear()
+    for _ in range(2):  # zweites Mal kommt aus dem Puffer
+        assert len(asyncio.run(wetter.warnungen(53.33, 8.48, 2, Z))) == 2
+    wetter._puffer.clear(); alt[0] = True
+    with pytest.raises(wetter.WetterFehler):
+        asyncio.run(wetter.warnungen(53.33, 8.48, 2, Z))
+    wetter._puffer.clear()
+
+
+def test_tagessymbol():
+    def tag(mm, icon="partly-cloudy-day", t=7, chance=66):
+        return [{"icon": icon, "precipitation": mm[h % len(mm)], "precipitation_probability": chance, "temperature": t,
+                 "_zeit": datetime(2026, 12, 27, h, tzinfo=Z)} for h in range(24)]
+    brake = [.3, .4, .4, .4, .4, .2, .1, 0, .2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .3, .2, .3, .4, .5]  # echter 27.12.: App zeigt Regen
+    assert wetter._tag_icon(tag(brake)) == "rain"
+    assert wetter._tag_icon(tag(brake, t=-3)) == "snow"
+    assert wetter._tag_icon(tag([0, 0, 0, 0, 0, 0, 0, .1])) == "partly-cloudy-day"
+    assert wetter._tag_icon(tag([0], "clear-day")) == "clear-day"
+
+
+KATALOG = """ID    ICAO NAME                 LAT    LON     ELEV
+----- ---- -------------------- -----  ------- -----
+01001 ENJA JAN MAYEN             70.56   -8.40    10
+10129 ---- BREMERHAVEN           53.32    8.35     7
+ E235 ---- BRAKE                 53.21    8.30     4
+K1481 ---- ELSFLETH              53.14    8.28     2
+ X136 ---- SWIS-PUNKT            53.20    8.30     1
+"""
+TU = """Stations_id von_datum bis_datum Stationshoehe geoBreite geoLaenge Stationsname Bundesland Abgabe
+----------- --------- --------- ------------- --------- --------- ----------------------------------------- ---------- ------
+00044 20070208 20261225             44     52.9336    8.2370 Gro\xdfenkneten                             Niedersachsen                            Frei
+00099 19970101 20100101              4     53.3300    8.4800 Laengst zu                               Niedersachsen                            Frei
+00701 19971119 20261226              7     53.5332    8.5761 Bremerhaven                              Bremen                                   Frei
+"""
+FF = TU + "00642 19951123 20261225              4     53.3518    8.4969 Brake                                    Niedersachsen                            Frei\n"
+
+
+def test_stationen():
+    k = wetter.katalog_lesen(KATALOG)
+    assert [x["id"] for x in k] == ["10129", "E235", "K1481"] and k[1]["lat"] == 53.35 and k[1]["lon"] == 8.5
+    assert wetter.naechste(k, 53.33, 8.48)[0]["name"] == "Brake"
+    m = wetter.messstationen_lesen(TU, date(2026, 12, 26))
+    assert [x["id"] for x in wetter.naechste(m, 53.33, 8.48, 9)] == ["00701", "00044"]
+
+
+def test_mosmix_und_alles_zusammen(monkeypatch):
+    import httpx, io, zipfile
+    kmz = (Path(__file__).parent / "mosmix_beispiel.kmz").read_bytes()
+    st = wetter.mosmix_lesen(kmz, 51.97, 7.63)
+    assert st[0]["zeit"].isoformat() == "2023-04-12T10:00:00+00:00" and -20 < st[0]["temperature"] < 40 and len(st) > 200
+    assert {x["icon"] for x in st} <= {"clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night", "cloudy", "rain", "fog", "snow", "sleet", "hail", "thunderstorm"}
+    assert wetter._hell(53, 8, datetime(2026, 12, 26, 12, tzinfo=Z)) and not wetter._hell(53, 8, datetime(2026, 12, 26, 17, tzinfo=Z))
+    jetzt = datetime(2023, 4, 12, 14, 5, tzinfo=Z)
+    class Uhr(datetime):
+        @classmethod
+        def now(cls, z=None): return jetzt.astimezone(z)
+    monkeypatch.setattr(wetter, "datetime", Uhr)
+    def zip_(spalte, werte):
+        p = io.BytesIO()
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("produkt_x.txt", f"STATIONS_ID;MESS_DATUM;  QN;{spalte};eor\r\n" + "".join(f"  1;{t};    2; {w};eor\r\n" for t, w in werte))
+        return p.getvalue()
+    tage = {"K1481": {"days": [{"dayDate": "2023-04-12", "temperatureMin": 57, "temperatureMax": 85, "icon": 7}, {"dayDate": "2023-04-13", "temperatureMin": 57, "temperatureMax": 32767, "icon": 7}]}}
+    weg, urls = set(), []
+    def antwort(r):
+        u = str(r.url); urls.append(u)
+        if any(w in u for w in weg): return httpx.Response(500)
+        if "katalog" in u: return httpx.Response(200, content=KATALOG.encode("latin-1"))
+        if "tu_Besch" in u: return httpx.Response(200, content=TU.encode("latin-1"))
+        if "ff_Besch" in u: return httpx.Response(200, content=FF.encode("latin-1"))
+        if "TU_00701" in u: return httpx.Response(200, content=zip_("TT_10", [("202304121140", "  9.4"), ("202304121150", "  9.5"), ("202304121200", "-999")]))
+        if "wind_00642" in u: return httpx.Response(200, content=zip_("FF_10", [("202304121150", "  5.0")]))
+        if "MOSMIX_L_LATEST" in u: return httpx.Response(200, content=kmz)
+        if "warnwetter" in u: return httpx.Response(200, json=tage if "K1481" in u else {})
+        return httpx.Response(404)
+    echt = httpx.AsyncClient
+    monkeypatch.setattr(wetter.httpx, "AsyncClient", lambda **k: echt(transport=httpx.MockTransport(antwort)))
+    wetter._listen.clear(); wetter._frueher.clear()
+    b = asyncio.run(wetter.laden(53.33, 8.48, Z))
+    assert (b["temperatur"], round(b["wind"])) == (9.5, 18)
+    assert b["messung"] == "Temperatur gemessen in Bremerhaven (23 km), Wind in Brake (3 km). " and b["quelle"] == "Vorhersage vom DWD für Elsfleth (11 km), wie in der WarnWetter-App." and b["tage"][0]["max"] == 8.5
+    e = asyncio.run(wetter.laden(53.23748, 8.45664, Z))
+    assert (e["tage"][0]["min"], e["tage"][0]["max"], e["tage"][0]["icon"]) == (5.7, 8.5, "rain") and "WarnWetter" in e["quelle"]
+    assert not any("brightsky" in u or "open-meteo" in u for u in urls)
+    weg.add("warnwetter")     # ohne App-Werte zaehlt die naechste Station
+    assert asyncio.run(wetter.laden(53.33, 8.48, Z))["quelle"] == "Vorhersage vom DWD für Brake (3 km)."
+    weg.add("10_minutes"); wetter._listen.clear()     # ohne Messwerte hilft die Vorhersage
+    assert asyncio.run(wetter.laden(53.33, 8.48, Z))["messung"].startswith("Temperatur aus der Vorhersage")
+    weg.add("MOSMIX")
+    with pytest.raises(wetter.WetterFehler): asyncio.run(wetter.laden(53.33, 8.48, Z))
+    assert [o["name"] for o in asyncio.run(wetter.orte("br"))] == ["Brake", "Bremerhaven"]
+    wetter._listen.clear()
+
+
+def test_runden():
+    assert [bild._grad(x) for x in (8.5, 6.5, 5.7, 9.2, -0.4, -2.5, -2.6)] == ["9°", "7°", "6°", "9°", "0°", "-2°", "-3°"]
+
+
+def test_server_startet(tmp_path, monkeypatch):
+    """Laedt die echte App und fragt die wichtigsten Adressen ab."""
+    import importlib, sys
+    from fastapi.testclient import TestClient
+    monkeypatch.setenv("DATEN", str(tmp_path))
+    sys.modules.pop("app.main", None)
+    m = importlib.import_module("app.main")
+    async def kein_netz(*a, **k):
+        raise wetter.WetterFehler("kein Netz")
+    monkeypatch.setattr(wetter, "laden", kein_netz)
+    monkeypatch.setattr(wetter, "warnungen", kein_netz)
+    ort = {"name": "Brake", "lat": 53.33, "lon": 8.48}
+    with TestClient(m.app) as c:
+        m.sp.daten["folien"] = [{**f, "ort": ort} if f["typ"] in ("wetter", "warnung") else f for f in m.sp.daten["folien"]]
+        m.schau.wetter[(53.33, 8.48)] = {"daten": {"messung": "M. ", "quelle": "Q"}, "um": 9e12, "fehler": "", "versuch": 9e12}
+        assert c.get("/").status_code == 200 and c.get("/api/zustand").status_code == 200
+        s = c.get("/api/status").json()
+    assert {"wetterquelle", "wetter", "kalender", "stand", "folie", "zeit"} <= s.keys()
+    assert s["wetterquelle"] and all(q.endswith("Q") for q in s["wetterquelle"].values())
+
+
+def test_wetter_uebersteht_neustart(tmp_path, monkeypatch):
+    s = schau_neu(tmp_path) if "schau_neu" in globals() else sm.Schau(Speicher(str(tmp_path)))
+    ort = {"name": "Brake", "lat": 53.33, "lon": 8.48}
+    s.d["folien"] = [{"id": "w", "typ": "wetter", "aktiv": True, "dauer": 10, "ansicht": "jetzt", "ort": ort, "leer_ueberspringen": False},
+                     {"id": "v", "typ": "warnung", "aktiv": True, "dauer": 10, "ansicht": "", "ort": ort, "leer_ueberspringen": True},
+                     {"id": "u", "typ": "uhr", "aktiv": True, "dauer": 10, "ansicht": "", "ort": None, "leer_ueberspringen": False}]
+    s.sp.sichern()
+    assert s._aktive() == [2]                       # noch nichts geladen: Wetter wartet
+    heute = sm.jetzt()
+    async def laden(*a): return {"temperatur": 8.5, "wind": 20.0, "icon": "cloudy", "quelle": "Q", "messung": "M",
+                                 "tage": [{"datum": heute.date().isoformat(), "min": 1.0, "max": 9.0, "regen": 10, "icon": "rain"}]}
+    async def warn(*a): return [{"ereignis": "Windböen", "stufe": "minor", "vorab": False, "von": heute, "bis": heute + timedelta(hours=5)}]
+    monkeypatch.setattr(wetter, "laden", laden); monkeypatch.setattr(wetter, "warnungen", warn)
+    asyncio.run(s._wetter_holen()); asyncio.run(s._warnungen_holen())
+    assert s._aktive() == [0, 1, 2]
+    neu = sm.Schau(Speicher(str(tmp_path)))         # Neustart
+    assert neu._aktive() == [0, 1, 2]
+    assert neu.wetter[(53.33, 8.48)]["versuch"] == 0 and neu._gueltig((53.33, 8.48))[0]["bis"] == heute + timedelta(hours=5)
+    async def kaputt(*a): raise wetter.WetterFehler("weg")
+    neu.wetter.clear(); monkeypatch.setattr(wetter, "laden", kaputt); asyncio.run(neu._wetter_holen())
+    assert 0 in neu._aktive()                       # Fehler werden gezeigt, nicht verschwiegen
+    (tmp_path / "wetter.json").write_text("kaputt")
+    assert sm.Schau(Speicher(str(tmp_path))).wetter == {}
