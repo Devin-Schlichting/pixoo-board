@@ -1,7 +1,6 @@
 import asyncio, binascii, io, ipaddress, json, logging, os, re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -11,8 +10,8 @@ from pydantic import BaseModel, Field, field_validator
 from . import divoom, kalender, pixoo, symbole, update, wetter
 from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
-from .schau import Schau, in_nacht, jetzt, naechste
-from .speicher import Speicher, neue_id, nur_pixoo
+from .schau import Schau, in_nacht, jetzt
+from .speicher import Speicher, neue_id, nur_pixoo, warnwahl
 from .zwei import Zwei
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -63,7 +62,7 @@ class Ort(BaseModel):
 
 class Folie(BaseModel):
     id: str = ""
-    typ: Literal["wetter", "kalender", "erinnerungen", "uhr", "bild", "divoom", "warnung", "pegel"]
+    typ: Literal["wetter", "kalender", "uhr", "bild", "divoom", "warnung", "pegel"]
     aktiv: bool = True
     dauer: int = Field(10, ge=3, le=3600)
     ansicht: str = Field("", max_length=300)
@@ -74,7 +73,7 @@ class Folie(BaseModel):
 
 
 ANSICHTEN = {"pegel": ("brake",), "warnung": ("",), "wetter": ("jetzt", "tage"), "uhr": ("",),
-             "kalender": ("heute", "morgen", "zwei", "woche"), "erinnerungen": ("heute", "morgen", "zwei", "woche")}
+             "kalender": ("heute", "morgen", "zwei", "woche")}
 
 
 class Nacht(BaseModel):
@@ -102,17 +101,6 @@ class Geraet(BaseModel):
             if not a.is_private or a.is_loopback and not os.environ.get("TEST"):
                 raise ValueError("keine Adresse aus dem Heimnetz")
         return v
-
-
-class Popup(BaseModel):
-    aktiv: bool
-    dauer: int = Field(ge=5, le=600)
-
-
-class Erinnerung(BaseModel):
-    text: str = Field(min_length=1, max_length=200)
-    zeit: datetime
-    wiederholung: Literal["keine", "taeglich", "woechentlich", "monatlich"] = "keine"
 
 
 class ICloud(BaseModel):
@@ -199,9 +187,11 @@ def folien_setzen(folien: Annotated[list[Folie], Field(max_length=40)]):
             if a not in GALERIE and not (a[:6] == "datei:" and divoom.DATEI.match(a[6:])) and not re.match(r"^uhr:\d{1,7}$", a):
                 raise HTTPException(422, "Unbekanntes Divoom-Bild")
             if nr.get() == 2 and nur_pixoo(e):
-                raise HTTPException(422, "Das kann nur der Pixoo anzeigen")
+                raise HTTPException(422, "Das kann nur der Divoom anzeigen")
         elif e["ansicht"] not in ANSICHTEN[f.typ]:
             e["ansicht"] = ANSICHTEN[f.typ][0]
+        if f.typ in ("wetter", "warnung") and not e["ort"]:
+            e["ort"] = dict(sp.daten["ort"])
         if not e["id"] or e["id"] in ids:
             e["id"] = neue_id()
         ids.add(e["id"])
@@ -241,23 +231,38 @@ def geraet(g: Geraet):
     return sp.oeffentlich(nr.get())
 
 
-@app.put("/api/popup")
-def popup_setzen(p: Popup):
-    D()["popup"] = p.model_dump()
-    sp.sichern()
-    return sp.oeffentlich(nr.get())
-
-
 class Warnung(BaseModel):
-    popup: Literal["aus", "schwer", "alle"]
+    unwetter: bool
+    leicht: bool
+    flut: bool
 
 
 @app.put("/api/warnung")
 def warnung_setzen(w: Warnung):
-    D()["warnung"] = w.model_dump()
+    D()["warnung"] = warnwahl(**w.model_dump())
     sp.sichern()
     schau.neu_laden()
     return sp.oeffentlich(nr.get())
+
+
+@app.put("/api/ort")
+def ort_setzen(o: Ort):
+    """Ein Ort fuer alle Wetter- und Warnfolien auf beiden Bildschirmen"""
+    sp.daten["ort"] = o.model_dump()
+    for wo in (sp.daten, sp.daten["zwei"]):
+        for f in wo["folien"] if wo else ():
+            if f["typ"] in ("wetter", "warnung"):
+                f["ort"] = dict(sp.daten["ort"])
+    sp.sichern()
+    schau.neu_laden(wetter_=True)
+    return sp.oeffentlich(nr.get())
+
+
+@app.get("/api/termine")
+def termine():
+    """Die naechsten sieben Tage fuer die Website"""
+    return [{"datum": tag.isoformat(), "liste": [{**e, "farbe": "#%02x%02x%02x" % tuple(e["farbe"])} for e in liste]}
+            for tag, liste in schau._kalender_tage("woche", jetzt())]
 
 
 @app.post("/api/pixoo/suchen")
@@ -393,55 +398,6 @@ async def divoom_uhren(art: Annotated[str, Field(max_length=60)] = "", seite: An
     return await _divoom(divoom.uhren(art, seite))
 
 
-# ---------- Erinnerungen ----------
-def _e(e: Erinnerung) -> dict:
-    z = e.zeit
-    if z.tzinfo:
-        z = z.astimezone(jetzt().tzinfo)
-    return {"text": e.text.strip() or "Erinnerung", "zeit": z.strftime("%Y-%m-%dT%H:%M"), "tag": z.day,
-            "wiederholung": e.wiederholung, "erledigt": False}
-
-
-@app.post("/api/erinnerungen", status_code=201)
-def erinnerung_neu(e: Erinnerung):
-    sp.daten["erinnerungen"].append({"id": neue_id(), **_e(e)})
-    sp.sichern()
-    return sp.oeffentlich(nr.get())
-
-
-@app.put("/api/erinnerungen/{eid}")
-def erinnerung_aendern(eid: str, e: Erinnerung):
-    _finde(sp.daten["erinnerungen"], eid).update(_e(e))
-    sp.sichern()
-    return sp.oeffentlich(nr.get())
-
-
-@app.post("/api/erinnerungen/{eid}/erledigt")
-def erinnerung_erledigt(eid: str):
-    """Einmalige abhaken, wiederkehrende auf den naechsten Termin stellen."""
-    e = _finde(sp.daten["erinnerungen"], eid)
-    if e["wiederholung"] == "keine":
-        e["erledigt"] = not e["erledigt"]
-    else:
-        z = datetime.fromisoformat(e["zeit"]).replace(tzinfo=jetzt().tzinfo)
-        e["zeit"] = naechste(z, e["wiederholung"], e.get("tag")).strftime("%Y-%m-%dT%H:%M")
-    # Haengt die Erinnerung gerade als Vollbild oder in der Warteschlange, dann weg damit
-    for s in (schau, zwei):
-        s.popup_liste = [p for p in s.popup_liste if p[0] != eid]
-        s.popup_bis = 0
-    sp.sichern()
-    return sp.oeffentlich(nr.get())
-
-
-@app.delete("/api/erinnerungen/{eid}")
-def erinnerung_weg(eid: str):
-    sp.daten["erinnerungen"].remove(_finde(sp.daten["erinnerungen"], eid))
-    for s in (schau, zwei):
-        s.popup_liste = [p for p in s.popup_liste if p[0] != eid]
-    sp.sichern()
-    return sp.oeffentlich(nr.get())
-
-
 # ---------- Kalender ----------
 @app.post("/api/kalender/icloud", status_code=201)
 async def icloud(i: ICloud):
@@ -484,20 +440,13 @@ async def kalender_link(l: Link):
 
 def _test_weg():
     sp.daten["kalender"] = [k for k in sp.daten["kalender"] if k["typ"] != "test"]
-    sp.daten["erinnerungen"] = [e for e in sp.daten["erinnerungen"] if not e.get("test")]
 
 
 @app.post("/api/testeintraege", status_code=201)
 def testeintraege():
-    """Beispiel-Termine und -Erinnerungen zum Ansehen. Verschwinden, sobald iCloud verbunden ist."""
+    """Beispiel-Termine zum Ansehen. Verschwinden, sobald iCloud verbunden ist."""
     _test_weg()
     sp.daten["kalender"].append({"id": neue_id(), "typ": "test", "name": "Testeinträge"})
-    heute = jetzt().replace(tzinfo=None, second=0, microsecond=0)
-    for text, tage, stunde, minute in (("Müll rausbringen", 0, 20, 0), ("Berichtsheft schreiben", 1, 17, 0), ("Pflanzen gießen", 1, 19, 30)):
-        z = (heute + timedelta(days=tage)).replace(hour=stunde, minute=minute)
-        if z > heute:
-            sp.daten["erinnerungen"].append({"id": neue_id(), "text": text, "zeit": z.strftime("%Y-%m-%dT%H:%M"),
-                                             "tag": z.day, "wiederholung": "keine", "erledigt": False, "test": True})
     sp.sichern()
     schau.neu_laden(kalender_=True)
     return sp.oeffentlich(nr.get())

@@ -3,192 +3,148 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#141a3a">
+<meta name="theme-color" content="#0f5560">
 <title>LED Control</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23182048' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23ffc828' d='M1 1h3v3H1z'/%3E%3Cpath fill='%2346aaff' d='M5 1h2v1H5zM5 3h2v1H5zM1 5h6v1H1zM1 7h4v1H1z'/%3E%3C/svg%3E">
 <link rel="icon" type="image/png" sizes="192x192" href="symbol-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="symbol-180.png">
 <meta name="apple-mobile-web-app-title" content="LED Control">
 <link rel="stylesheet" href="stil.css">
 </head>
 <body>
-<div class="rahmen">
-  <aside>
+<header>
+  <div class="kopf">
     <h1>LED Control</h1>
-    <div class="schirme" id="schirme" role="group" aria-label="Bildschirm auswählen" hidden></div>
-    <div class="pult">
-      <div class="buehne">
-        <canvas id="schein" width="128" height="128" aria-hidden="true"></canvas>
-        <canvas id="led" width="640" height="640" role="img" aria-label="Aktuelles Bild auf dem Bildschirm"></canvas>
-      </div>
-      <div class="steuer">
-        <p id="stand" class="stand" role="status"></p>
-        <div class="reihe knopfreihe">
-          <button id="b-pause" class="haupt"></button>
-          <button id="b-weiter">Weiter</button>
+    <nav aria-label="Bereiche">
+      <button data-ort="bildschirme">Bildschirme</button><button data-ort="galerie">Galerie</button><button data-ort="termine">Termine</button><button data-ort="einstellungen">Einstellungen</button>
+    </nav>
+  </div>
+  <div id="regal" hidden>
+    <div class="wand">
+      <svg class="deko" aria-hidden="true" viewBox="0 0 120 170" width="120" height="170"><path d="M58 112C52 74 26 62 12 64c2 26 22 44 46 48z" fill="#3f9a5b"/><path d="M60 112C54 66 60 26 78 10c16 30 8 74-18 102z" fill="#58b873"/><path d="M62 112c4-30 26-44 48-42-4 26-24 40-48 42z" fill="#2f8049"/><path d="M30 110h60l-8 60H38z" fill="#d8381c"/><path d="M66 110h24l-8 60H62z" fill="#b22a12"/><path d="M26 104h68v14H26z" fill="#ee5a3e"/></svg>
+      <div id="geraete"></div>
+      <svg class="deko" aria-hidden="true" viewBox="0 0 120 120" width="120" height="120"><path d="M8 10h22v110H8z" fill="#f2c14e"/><path d="M30 26h16v94H30z" fill="#d8381c"/><path d="M46 4h26v116H46z" fill="#e9f0ee"/><path d="M50 18h18v6H50z" fill="#0f5560"/><path d="M77 22l20-6 22 100-20 4z" fill="#2a8c9b"/></svg>
+    </div>
+    <div class="brett"><div id="schilder"></div></div>
+  </div>
+</header>
+<div id="stoerung" role="status"></div>
+<main>
+  <section id="o-bildschirme" class="zwei" hidden>
+    <div class="gross">
+      <div class="zeile"><h2 class="mittel" id="laeuft"></h2><button class="voll" id="b-neu" aria-expanded="false" aria-controls="auswahl">Folie hinzufügen</button></div>
+      <div id="auswahl" class="feldchen" hidden><p>Was soll dazukommen?</p><div class="kacheln" id="kacheln"></div></div>
+      <ol id="folien"></ol>
+    </div>
+    <div class="seite" aria-label="Einstellungen dieses Bildschirms">
+      <div class="paar"><button class="voll" id="b-pause"></button><button id="b-weiter">Weiter</button></div>
+      <label class="regler"><span>Helligkeit</span><output id="hell-wert"></output><input type="range" id="hell" min="1" max="100"></label>
+      <div class="teil">
+        <label class="schalten"><span>Nachtmodus</span><input type="checkbox" id="nacht-an"></label>
+        <div id="nacht">
+          <div class="paar"><label>Von<input type="time" id="nacht-von"></label><label>Bis<input type="time" id="nacht-bis"></label></div>
+          <label class="regler"><span>Helligkeit nachts, 0 ist aus</span><output id="nacht-wert"></output><input type="range" id="nacht-hell" min="0" max="50"></label>
         </div>
-        <label class="regler">Helligkeit <output id="hell-wert"></output>
-          <input type="range" id="hell" min="1" max="100"></label>
+      </div>
+      <div class="teil"><label class="schalten"><span>Symbole bewegen</span><input type="checkbox" id="bewegt"></label></div>
+      <p class="leise" id="stand" role="status"></p>
+    </div>
+  </section>
+
+  <section id="o-galerie" hidden>
+    <div class="zeile"><h2>Galerie</h2><button class="voll" id="m-waehlen">Bild oder GIF hochladen</button><input type="file" id="m-datei" accept="image/gif,image/png,image/jpeg,image/webp" multiple hidden></div>
+    <form id="suche" role="search"><input type="search" id="wort" maxlength="60" aria-label="Bilder suchen" placeholder="Bilder suchen, auch online"><div id="filter"></div></form>
+    <div id="g-online" class="reihe" hidden><select id="d-kat" aria-label="Kategorie"></select><select id="d-sort" aria-label="Sortierung"><option value="false">Beliebteste zuerst</option><option value="true">Neueste zuerst</option></select></div>
+    <div id="g-eigene" hidden>
+      <label class="schalten links"><input type="checkbox" id="m-ganz"><span>Beim Hochladen das ganze Bild behalten, auch mit schwarzem Rand</span></label>
+      <div class="reihe" id="m-alle"></div>
+    </div>
+    <div id="g-ziffer" hidden>
+      <p>Diese Folien stellt der Divoom selbst zusammen. Deshalb gehen sie nur dort und haben hier keine Vorschau.</p>
+      <div class="reihe" id="u-bereiche"></div>
+      <label class="kurz">Zifferblätter nach Art<select id="u-art"><option value="">Bitte wählen</option></select></label>
+      <div class="reihe" id="u-liste"></div>
+      <button id="u-mehr" hidden>Mehr laden</button>
+    </div>
+    <ul id="bilder"></ul>
+    <p id="g-hinweis" class="leise" role="status"></p>
+    <button id="d-mehr" hidden>Mehr laden</button>
+  </section>
+
+  <section id="o-termine" hidden>
+    <h2>Die nächsten Tage</h2>
+    <div class="zwei">
+      <div class="gross" id="tage"></div>
+      <div class="seite">
+        <h3>Woher das kommt</h3>
+        <div id="quellen"></div>
+        <button class="breit" id="b-kal" aria-expanded="false" aria-controls="kal-neu">Kalender hinzufügen</button>
+        <div id="kal-neu" hidden>
+          <form id="f-icloud" class="teil">
+            <h4>Apple Kalender</h4>
+            <p class="leise">Du brauchst ein app-spezifisches Passwort. Das erstellst du auf <a href="https://account.apple.com" target="_blank" rel="noreferrer">account.apple.com</a> unter „Anmelden und Sicherheit“. Dein normales Apple-Passwort funktioniert hier nicht.</p>
+            <label>Apple-Account (E-Mail)<input name="benutzer" type="email" required autocomplete="off"></label>
+            <label>App-spezifisches Passwort<input name="passwort" type="password" required autocomplete="off" placeholder="xxxx-xxxx-xxxx-xxxx"></label>
+            <button class="voll">Verbinden</button>
+          </form>
+          <form id="f-link" class="teil">
+            <h4>Kalender über einen Link</h4>
+            <p class="leise">Für Müllabfuhr, Feiertage, Google oder freigegebene Kalender. Der Link beginnt mit https:// oder webcal://.</p>
+            <label>Name<input name="name" required maxlength="60" placeholder="Müllabfuhr"></label>
+            <label>Link<input name="url" required placeholder="https://…/kalender.ics"></label>
+            <button class="voll">Hinzufügen</button>
+          </form>
+          <div class="teil" id="testbox"><p class="leise">Oder sieh dir erst mit Beispielen an, wie es aussieht.</p><button id="b-test">Testeinträge anlegen</button></div>
+        </div>
       </div>
     </div>
-  </aside>
-  <main>
-    <nav role="tablist" aria-label="Bereiche">
-      <button role="tab" data-tab="folien">Diashow</button>
-      <button role="tab" data-tab="bilder">Bilder</button>
-      <button role="tab" data-tab="divoom">Divoom</button>
-      <button role="tab" data-tab="erinnerungen">Erinnerungen</button>
-      <button role="tab" data-tab="kalender">Kalender</button>
-      <button role="tab" data-tab="geraet">Gerät</button>
-    </nav>
-    <section id="t-folien" role="tabpanel">
-      <ol id="folien"></ol>
-      <div class="reihe neu">
-        <span>Folie hinzufügen</span>
-        <button data-neu="wetter">Wetter</button><button data-neu="warnung">Unwetterwarnung</button><button data-neu="pegel">Weser</button><button data-neu="kalender">Kalender</button>
-        <button data-neu="erinnerungen">Erinnerungen</button><button data-neu="uhr">Uhr</button><button id="b-zubild">Bild oder GIF</button>
+  </section>
+
+  <section id="o-einstellungen" hidden>
+    <h2>Einstellungen</h2>
+    <div class="zwei">
+      <div class="gross">
+        <h3>Was darf die Diashow unterbrechen?</h3>
+        <p class="leise">Diese Meldungen erscheinen kurz groß und in normaler Helligkeit, auch nachts. Verlass dich nicht allein darauf, zum Beispiel wenn LED Control oder das Internet aus ist.</p>
+        <div id="meldungen"></div>
+        <h3 class="abstand">Ort für Wetter und Warnungen</h3>
+        <p class="leise">Gilt für alle Folien auf allen Bildschirmen.</p>
+        <div id="ort"></div>
       </div>
-    </section>
-    <section id="t-bilder" role="tabpanel" hidden>
-      <div class="kasten">
-        <h2>Eigene Bilder und GIFs</h2>
-        <p class="breit">GIF, PNG, JPG oder WebP. Alles wird auf 64 mal 64 Pixel gebracht. Lange GIFs werden auf 40 Einzelbilder gekürzt.</p>
-        <label class="haken breit"><input type="checkbox" id="m-ganz"> Ganzes Bild zeigen, auch wenn dann ein schwarzer Rand bleibt</label>
-        <input type="file" id="m-datei" accept="image/gif,image/png,image/jpeg,image/webp" multiple hidden>
-        <div class="reihe breit"><button class="haupt" id="m-waehlen">Bilder auswählen</button>
-        <button id="m-alle">Alle abwechselnd zeigen</button></div>
+      <div class="seite">
+        <h3>Geräte</h3>
+        <form id="f-eins" class="teil">
+          <label>Name des Divoom Pixoo 64<input name="name" maxlength="20" autocomplete="off"></label>
+          <label>IP-Adresse<input name="ip" inputmode="decimal" placeholder="192.168.178.50" autocomplete="off"></label>
+          <div class="paar"><button class="voll">Speichern</button><button type="button" id="b-suchen">Suchen</button></div>
+          <div id="funde" class="reihe"></div>
+          <label>Aufwendige GIFs<select id="anim"><option value="sofort">Sofort und scharf, etwas ruckelig</option><option value="grob">Sofort und flüssiger, dafür gröber</option><option value="fluessig">Scharf und flüssig, mit Ladezeit</option></select></label>
+        </form>
+        <form id="f-zwei" class="teil" hidden>
+          <label>Name des iDotMatrix 64<input name="name" maxlength="20" autocomplete="off"></label>
+          <button class="voll">Speichern</button>
+          <p class="leise" id="zwei-text"></p>
+          <button type="button" class="still rot" id="zwei-weg" hidden>Bildschirm entfernen</button>
+        </form>
+        <div class="teil">
+          <h4>Divoom-Konto</h4>
+          <details id="d-an"><summary>Anmelden</summary><form id="f-divoom">
+            <p class="leise">Nur nötig für Bilder von Leuten, denen du folgst, und um sehr weit zu blättern.</p>
+            <label>E-Mail<input name="benutzer" type="email" required autocomplete="off"></label>
+            <label>Passwort<input name="passwort" type="password" required autocomplete="off"></label>
+            <button>Anmelden</button>
+          </form></details>
+          <div id="d-konto" hidden><p class="leise" id="d-wer"></p><button id="d-ab">Abmelden</button></div>
+        </div>
+        <div class="teil">
+          <h4>Updates</h4>
+          <p class="leise" id="up-text"></p><p id="up-neu" hidden></p>
+          <div class="paar"><button class="voll" id="up-los" hidden>Update laden</button><button id="up-suche">Nach Updates suchen</button></div>
+        </div>
       </div>
-      <ul id="m-liste" class="galerie"></ul>
-    </section>
-    <section id="t-divoom" role="tabpanel" hidden>
-      <form id="f-suche" class="suche" role="search">
-        <input id="d-suche" type="search" maxlength="60" aria-label="Divoom-Galerie durchsuchen" placeholder="Bilder suchen, zum Beispiel cat oder christmas">
-        <button class="haupt">Suchen</button>
-      </form>
-      <div class="reihe leiste">
-        <select id="d-kat" aria-label="Kategorie"></select>
-        <select id="d-sort" aria-label="Sortierung"><option value="false">Beliebteste zuerst</option><option value="true">Neueste zuerst</option></select>
-        <button id="d-zurueck" hidden>Suche beenden</button>
-      </div>
-      <ul id="d-bilder" class="galerie"></ul>
-      <button id="d-mehr" hidden>Mehr laden</button>
-      <div class="kasten unten">
-        <h2>Meine Divoom-Bilder</h2>
-        <p class="breit">Bilder mit Herz und eigene Uploads aus der Divoom-App. Das geht auch ohne Anmeldung.</p>
-        <button id="d-laden">Meine Bilder laden</button>
-        <div class="breit" id="d-liste"></div>
-      </div>
-      <div class="kasten" id="d-pixoo">
-        <h2>Zifferblätter und Zufallsbilder</h2>
-        <p class="breit">Diese Folien stellt der Pixoo selbst zusammen, deshalb ohne Vorschau.</p>
-        <div class="breit reihe" id="d-bereiche"></div>
-        <label>Art der Zifferblätter <select id="u-art"><option value="">Bitte wählen</option></select></label>
-        <ul id="u-liste" class="liste breit"></ul>
-        <button id="u-mehr" hidden>Mehr laden</button>
-      </div>
-      <form id="f-divoom" class="kasten">
-        <h2>Divoom-Konto</h2>
-        <p class="breit">Brauchst du nur für die Kategorie „Von Leuten, denen ich folge“ und um sehr weit zu blättern. Suche und Galerie gehen auch ohne.</p>
-        <label>E-Mail <input name="benutzer" type="email" required autocomplete="off"></label>
-        <label>Passwort <input name="passwort" type="password" required autocomplete="off"></label>
-        <button class="haupt">Anmelden</button>
-      </form>
-      <div id="d-konto" class="kasten" hidden>
-        <h2>Divoom-Konto</h2>
-        <p id="d-wer"></p>
-        <button id="d-ab" class="weg">Bei Divoom abmelden</button>
-      </div>
-    </section>
-    <section id="t-erinnerungen" role="tabpanel" hidden>
-      <form id="f-er" class="kasten">
-        <label class="breit">Woran erinnern? <input name="text" maxlength="200" required placeholder="Müll rausbringen"></label>
-        <label>Wann? <input name="zeit" type="datetime-local" required></label>
-        <label>Wiederholen <select name="wiederholung"><option value="keine">Nicht</option><option value="taeglich">Täglich</option><option value="woechentlich">Wöchentlich</option><option value="monatlich">Monatlich</option></select></label>
-        <button class="haupt" id="er-speichern">Erinnerung anlegen</button>
-        <button type="button" id="er-abbruch" hidden>Abbrechen</button>
-      </form>
-      <ul id="er-liste" class="liste"></ul>
-      <div class="kasten">
-        <label class="haken breit"><input type="checkbox" id="pop-an"> Zur eingestellten Zeit groß anzeigen und die Diashow dafür unterbrechen</label>
-        <p class="breit" id="pop-wo" hidden></p>
-        <label>Dauer in Sekunden <input type="number" id="pop-dauer" min="5" max="600"></label>
-      </div>
-    </section>
-    <section id="t-kalender" role="tabpanel" hidden>
-      <div id="kal-liste"></div>
-      <div class="kasten" id="testbox">
-        <p>Noch kein Kalender verbunden? Sieh dir mit Beispielen an, wie es auf dem Bildschirm aussieht.</p>
-        <button id="b-test">Testeinträge anlegen</button>
-      </div>
-      <form id="f-icloud" class="kasten">
-        <h2>Apple Kalender verbinden</h2>
-        <p class="breit">Du brauchst ein app-spezifisches Passwort. Das erstellst du auf
-          <a href="https://account.apple.com" target="_blank" rel="noreferrer">account.apple.com</a>
-          unter „Anmelden und Sicherheit“. Dein normales Apple-Passwort funktioniert hier nicht.</p>
-        <label>Apple-Account (E-Mail) <input name="benutzer" type="email" required autocomplete="off"></label>
-        <label>App-spezifisches Passwort <input name="passwort" type="password" required autocomplete="off" placeholder="xxxx-xxxx-xxxx-xxxx"></label>
-        <button class="haupt">Verbinden</button>
-      </form>
-      <form id="f-link" class="kasten">
-        <h2>Anderen Kalender per Link hinzufügen</h2>
-        <p class="breit">Für Müllabfuhr, Feiertage, Google oder freigegebene Kalender. Der Link beginnt mit https:// oder webcal://.</p>
-        <label>Name <input name="name" required maxlength="60" placeholder="Müllabfuhr"></label>
-        <label>Link <input name="url" required placeholder="https://…/kalender.ics"></label>
-        <button>Hinzufügen</button>
-      </form>
-    </section>
-    <section id="t-geraet" role="tabpanel" hidden>
-      <div class="kasten" id="k-zwei" hidden>
-        <h2>Verbindung</h2>
-        <p class="breit" id="zwei-text"></p>
-        <button class="weg" id="zwei-weg" hidden>Bildschirm entfernen</button>
-      </div>
-      <form class="kasten" id="f-name" hidden>
-        <h2>Name</h2>
-        <label>So heißt dieser Bildschirm auf der Website <input name="name" maxlength="20" autocomplete="off"></label>
-        <button class="haupt">Speichern</button>
-      </form>
-      <form id="f-geraet" class="kasten">
-        <h2>Verbindung</h2>
-        <p class="breit">Die IP-Adresse steht in der Divoom-App in den Geräte-Einstellungen. „Suchen“ fragt den Divoom-Server, welche Geräte in deinem Netz angemeldet sind.</p>
-        <label>IP-Adresse des Pixoo <input name="ip" inputmode="decimal" placeholder="192.168.178.50"></label>
-        <div class="reihe knoepfe"><button class="haupt">Speichern</button>
-        <button type="button" id="b-suchen">Suchen</button></div>
-        <div id="funde" class="breit reihe"></div>
-      </form>
-      <div class="kasten">
-        <h2>Unwetterwarnungen</h2>
-        <p class="breit">Gilt, wenn eine Unwetter-Folie in der Diashow ist. Das Board fragt alle 5 Minuten beim Wetterdienst nach. Mit der Weser-Folie zählt auch eine angekündigte Sturmflut in Brake dazu, außer bei „Nie“. Verlass dich nicht allein darauf, zum Beispiel wenn das Board oder das Internet aus ist.</p>
-        <label class="breit">Neue Warnung groß anzeigen <select id="warn"><option value="schwer">Nur bei Unwetter (rot und violett)</option><option value="alle">Bei jeder Warnung</option><option value="aus">Nie</option></select></label>
-      </div>
-      <div class="kasten">
-        <h2>Animationen</h2>
-        <p class="breit nur-pixoo">Der Pixoo braucht für jedes feine Einzelbild etwa 0,3 Sekunden. Grobe Pixelbilder sind immer sofort da.</p>
-        <label class="haken breit"><input type="checkbox" id="wetter-an"> Symbole bewegen, zum Beispiel fallender Regen</label>
-        <label class="breit nur-pixoo">Aufwendige Animationen <select id="anim"><option value="sofort">Sofort und scharf, etwas ruckelig</option><option value="grob">Sofort und flüssiger, dafür gröber</option><option value="fluessig">Scharf und flüssig, dafür mit Ladezeit</option></select></label>
-      </div>
-      <div class="kasten">
-        <h2>Nachtmodus</h2>
-        <label class="haken breit"><input type="checkbox" id="nacht-an"> Nachts ausschalten oder abdunkeln. Fällige Erinnerungen und Warnungen leuchten trotzdem kurz normal hell auf.</label>
-        <label class="breit">Was soll nachts passieren? <select id="nacht-art"><option value="aus">Bildschirm ganz aus</option><option value="dunkel">Bildschirm an, aber dunkel</option></select></label>
-        <label class="breit regler" id="nacht-regler">Helligkeit nachts <output id="nacht-wert"></output>
-          <input type="range" id="nacht-hell" min="1" max="50"></label>
-        <label>Von <input type="time" id="nacht-von"></label>
-        <label>Bis <input type="time" id="nacht-bis"></label>
-      </div>
-      <div class="kasten" id="up">
-        <h2>Updates</h2>
-        <p class="breit" id="up-text"></p>
-        <p class="breit neues" id="up-neu" hidden></p>
-        <div class="reihe breit"><button class="haupt" id="up-los" hidden></button>
-        <button id="up-suche">Nach Updates suchen</button></div>
-      </div>
-      <p class="quellen">Wetter, Vorhersage und Warnungen: Datenbasis Deutscher Wetterdienst, eigene Bearbeitung.
-        Weser: Vorhersage vom <a href="https://wasserstand.bsh.de/brake" target="_blank" rel="noreferrer">BSH</a> unter
-        <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noreferrer">CC BY 4.0</a>, eigene Darstellung, Messwerte von PEGELONLINE (WSV).</p>
-    </section>
-  </main>
-</div>
+    </div>
+    <p class="leise quellen">Wetter, Vorhersage und Warnungen: Datenbasis Deutscher Wetterdienst, eigene Bearbeitung. Weser: Vorhersage vom <a href="https://wasserstand.bsh.de/brake" target="_blank" rel="noreferrer">BSH</a> unter <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noreferrer">CC BY 4.0</a>, eigene Darstellung, Messwerte von PEGELONLINE (WSV).</p>
+  </section>
+</main>
 <div id="meldung" role="alert"></div>
 <script src="app.js"></script>
 </body>

@@ -10,6 +10,11 @@ from app import bild, kalender, schau as sm, wetter
 from app.speicher import Speicher
 Z = ZoneInfo("Europe/Berlin")
 
+
+def meldung(**p):
+    w = {"ereignis": "Orkanböen", "stufe": "severe", "vorab": False, "von": None, "bis": None}
+    return bild.warnungen([w], "", datetime(2026, 12, 26, 12, tzinfo=Z), **p)[0]
+
 ICS = """BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:x
@@ -67,28 +72,7 @@ def test_termine(s, monkeypatch):
     assert any(x["titel"] == "Berufsschule" and x["start"].date() == date(2027, 1, 4) for x in l)
 
 
-def test_erinnerungen(s, monkeypatch):
-    zeit = [datetime(2026, 12, 26, 17, 59, tzinfo=Z)]
-    monkeypatch.setattr(sm, "jetzt", lambda: zeit[0])
-    s.geprueft = zeit[0]
-    s.d["erinnerungen"] = [
-        {"id": "a", "text": "Müll", "zeit": "2026-12-26T18:00", "tag": 26, "wiederholung": "taeglich", "erledigt": False},
-        {"id": "b", "text": "Alt", "zeit": "2026-12-20T18:00", "tag": 20, "wiederholung": "keine", "erledigt": False}]
-    zeit[0] += timedelta(minutes=2)
-    s._erinnerungen_pruefen(zeit[0])
-    s._erinnerungen_pruefen(zeit[0])
-    assert [p[0] for p in s.popup_liste] == ["a"]
-    heute, morgen = s._erinnerung_tage("zwei", zeit[0])
-    assert [e["zeit"] for e in heute[1]] == ["20.12. 18:00", "18:01"[:0] + "18:00"]
-    assert [e["titel"] for e in morgen[1]] == ["Müll"]
-    zeit[0] += timedelta(days=1)
-    s._erinnerungen_pruefen(zeit[0])
-    assert s.d["erinnerungen"][0]["zeit"] == "2026-12-27T18:00"
-
-
-def test_monatsende_und_nacht():
-    a = sm.naechste(datetime(2027, 1, 31, 8), "monatlich", 31)
-    assert a.day == 28 and sm.naechste(a, "monatlich", 31).day == 31
+def test_nacht():
     n = {"aktiv": True, "von": "23:00", "bis": "06:30"}
     assert [sm.in_nacht(n, datetime(2026, 1, 1, h)) for h in (22, 23, 3, 7)] == [False, True, True, False]
 
@@ -110,7 +94,7 @@ def test_texte(t):
     e = [{"zeit": "08:00", "titel": t, "farbe": (9, 9, 9)}]
     tage = [(date(2026, 12, 26) + timedelta(days=i), e * 9) for i in range(7)]
     assert len(bild.liste(tage[:1], date(2026, 12, 26), bild.BLAU, "x")) > 1
-    bild.woche(tage, date(2026, 12, 26), bild.BLAU); bild.popup(t, "8")
+    bild.woche(tage, date(2026, 12, 26), bild.BLAU)
     for z in bild.umbrechen(bild.sauber(t), 58, 2):
         assert bild.breite(z) <= 58
 
@@ -135,7 +119,6 @@ def test_diashow(s, monkeypatch, request):
         return folge
     f = asyncio.run(lauf())
     assert s.verbunden, s.fehler
-    # Leere Erinnerungen werden uebersprungen
     assert [x[0] for x in f[:4]] == ["wetter", "kalender", "uhr", "wetter"]
     assert f[1][1] - f[0][1] == 10
     assert len(p.bilder) > 40 and not any(b["Command"] == "Draw/SendHttpGif" and b["PicID"] > 32 for b in p.befehle)
@@ -310,7 +293,7 @@ def test_warnungen(s, monkeypatch):
                  "bis": datetime(2026, 12, 27, 6, tzinfo=Z)} for x in sorted(antwort[0], key=lambda x: x["severity"], reverse=True)]
     monkeypatch.setattr(wetter, "warnungen", holen)
     f = {"id": "w", "typ": "warnung", "ansicht": "", "name": "", "aktiv": True, "dauer": 5, "ort": {"name": "Brake", "lat": 1, "lon": 2}, "leer_ueberspringen": True}
-    s.d["folien"] = [f]
+    s.d["folien"], s.d["ort"] = [f], f["ort"]
     def runde():
         for e in s.warnungen.values(): e["versuch"] = 0
         asyncio.run(s._warnungen_holen()); n = len(s.popup_liste); s.popup_liste.clear(); return n
@@ -319,7 +302,7 @@ def test_warnungen(s, monkeypatch):
     seiten, leer = s.bauen(f); assert len(seiten) == 2 and not leer
     antwort[0] = None; runde(); antwort[0] = roh
     assert runde() == 0                          # Stoerung loest keine doppelte Meldung aus
-    s.d["warnung"]["popup"] = "alle"; assert runde() == 1
+    s.d["warnung"]["leicht"] = True; assert runde() == 1
     zeit[0] += timedelta(hours=13); assert s.bauen(f)[1]   # abgelaufen
     antwort[0] = []; runde(); assert s.bauen(f)[1]
     s.warnungen[(1, 2)].update(um=0, fehler="weg"); assert not s.bauen(f)[1]  # keine falsche Entwarnung
@@ -462,6 +445,12 @@ def test_server_startet(tmp_path, monkeypatch):
         for symbol in ("symbol-180.png", "symbol-192.png"):
             assert symbol in c.get("/").text and c.get("/" + symbol).headers["content-type"] == "image/png"
         s = c.get("/api/status").json()
+        m.schau.termine["k"] = {"liste": [{"titel": "Training", "start": m.jetzt(), "ende": m.jetzt() + timedelta(hours=1), "ganztag": False, "farbe": "#ff0000"}], "um": 1, "fehler": "", "versuch": 9e12}
+        t = c.get("/api/termine").json()
+        assert len(t) == 7 and [e["titel"] for e in t[0]["liste"]] == ["Training"] and t[0]["liste"][0]["farbe"].startswith("#")
+        z = c.put("/api/ort", json={"name": "Jever", "lat": 53.5, "lon": 7.9}).json()
+        assert {f["ort"]["name"] for f in z["folien"] if f["typ"] == "wetter"} == {"Jever"} and z["ort"]["name"] == "Jever"
+        assert c.put("/api/folien", json=[{"typ": "wetter"}]).json()["folien"][0]["ort"]["name"] == "Jever"
     assert {"wetterquelle", "wetter", "kalender", "stand", "folie", "zeit"} <= s.keys()
     assert s["wetterquelle"] and all(q.endswith("Q") for q in s["wetterquelle"].values())
 
@@ -537,6 +526,7 @@ def test_sturmflut_meldung(tmp_path, monkeypatch):
     from app import pegel
     s = sm.Schau(Speicher(str(tmp_path)))
     s.d["folien"] = [{"id": "p", "typ": "pegel", "aktiv": True, "dauer": 10, "ansicht": "brake", "ort": None, "leer_ueberspringen": False}]
+    s.d["warnung"] |= {"unwetter": False, "flut": True}
     assert s._aktive() == []
     hw = [900]
     async def laden(k, alt): return {**pegel.bsh_auswerten(_bsh(hw[0], sm.jetzt())), "vorhersage_um": sm.time.time(), "stand": 470.0, "gemessen": sm.time.time(), "trend": 1}
@@ -549,7 +539,7 @@ def test_sturmflut_meldung(tmp_path, monkeypatch):
     neu.d["folien"] = s.d["folien"]
     neu._warnung_melden(); assert not neu.popup_liste
     neu.pegel["brake"]["fehler"] = "weg"; neu._warnung_melden(); assert neu.d["warn_gezeigt"]
-    s.d["warnung"]["popup"] = "aus"; s._warnung_melden(); assert len(s.popup_liste) == 1
+    s.d["warnung"]["flut"] = False; s._warnung_melden(); assert len(s.popup_liste) == 1
 
 
 def test_wetter_bewegt(tmp_path, request):
@@ -598,13 +588,14 @@ def test_symbole_ueberall(tmp_path):
     a, b = bild.bewegt(lambda p: bild.liste([(tag, []), (tag + timedelta(days=1), [{"zeit": "8:00", "titel": "Zahnarzt", "farbe": bild.BLAU}])], tag, bild.BLAU, "Keine Termine", "kalender", p))
     assert a.height == 576 and b.height == 64        # nur wo sich etwas bewegt
     s = sm.Schau(Speicher(str(tmp_path)))
-    s.d["folien"] = [{"id": "e", "typ": "erinnerungen", "aktiv": True, "dauer": 10, "ansicht": "heute", "ort": None, "leer_ueberspringen": False}]
+    s.d["folien"] = [{"id": "e", "typ": "warnung", "aktiv": True, "dauer": 10, "ansicht": "", "ort": {"name": "B", "lat": 1, "lon": 2}, "leer_ueberspringen": False}]
+    s.warnungen[(1, 2)] = {"liste": [], "um": sm.time.time(), "fehler": "", "versuch": 0}
     asyncio.run(s.schritt())
     assert s.bild.height == 576 and s.art == ("medium", "symbol")
-    s.popup_liste.append(("x", s._meldung(lambda **p: bild.popup("Müll", "8", **p)))); asyncio.run(s.schritt())
+    s.popup_liste.append(("x", s._meldung(lambda **p: meldung(**p)))); asyncio.run(s.schritt())
     assert s.bild.height == 576 and s.popup_bild is not None
     s.d["pixoo"]["wetter_bewegt"] = False
-    assert s._meldung(lambda **p: bild.popup("Müll", "8", **p)).height == 64 and s.bauen(s.d["folien"][0])[0][0].height == 64
+    assert s._meldung(lambda **p: meldung(**p)).height == 64 and s.bauen(s.d["folien"][0])[0][0].height == 64
 
 
 def test_bestellung_aufraeumen(tmp_path):
@@ -636,7 +627,7 @@ def test_nachtmodus(tmp_path, monkeypatch, request):
     s.d["pixoo"]["nacht"] |= {"art": "dunkel", "helligkeit": 1}
     b = schritt()
     assert b["Channel/OnOffScreen"]["OnOff"] == 1 and b["Channel/SetBrightness"]["Brightness"] == 1 and "Draw/SendHttpGif" in b
-    s.popup_liste.append(("x", bild.popup("Müll", "8")))
+    s.popup_liste.append(("x", meldung()))
     assert schritt()["Channel/SetBrightness"]["Brightness"] == 80             # Meldung normal hell
     s.popup_bis = 0
     assert schritt()["Channel/SetBrightness"]["Brightness"] == 1
@@ -718,7 +709,9 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
         assert [f["typ"] for f in z["folien"]] == ["uhr"] and len(z["schirme"]) == 2 and z["pixoo"]["ip"] == ""   # Divoom-Zufallsbilder kann er nicht
         assert schirm.befehle[0][2:4] == b"\x01\x80" and warte_auf(lambda: zeigt("uhr"))
         # Folien und Helligkeit sind unabhaengig
-        c.put("folien", json=[{"typ": "erinnerungen", "ansicht": "zwei", "dauer": 600}], **nr)
+        c.put("warnung", json={"unwetter": False, "leicht": False, "flut": False}, **nr)
+        m.schau.warnungen[(53.33, 8.48)] = {"liste": [], "um": 9e12, "fehler": "", "versuch": 9e12}
+        c.put("folien", json=[{"typ": "warnung", "dauer": 600}], **nr)
         c.post("weiter", **nr)
         assert [f["typ"] for f in c.get("zustand").json()["folien"]] == ["uhr", "divoom"]
         assert warte_auf(lambda: c.get("status", **nr).json()["bilder"] > 1 and zeigt("er") and Image.open(io.BytesIO(schirm.bilder[-1])).n_frames > 1)
@@ -737,9 +730,9 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
         n = len(schirm.bilder); c.put("pause", json={"pause": True}, **nr)
         assert warte_auf(lambda: any(x[2:4] == b"\x06\x01" for x in schirm.befehle)) and not c.get("status").json()["pause"]
         c.put("pause", json={"pause": False}, **nr); assert warte_auf(lambda: len(schirm.bilder) > n)
-        # Erinnerung erscheint auf beiden
+        # Meldung erscheint auf beiden
         for s in (m.schau, m.zwei):
-            s.popup_liste.append(("x", bild.popup("Test", "8")))
+            s.popup_liste.append(("x", meldung()))
         assert warte_auf(lambda: c.get("status").json()["popup"] and c.get("status", **nr).json()["popup"])
         # Verbindung reisst ab: Bild wird danach neu geschickt
         n = len(schirm.bilder); schirm.da = False; schirm.trenne()
@@ -779,3 +772,21 @@ def test_esp_nimmt_alte_fassung(tmp_path, monkeypatch):
         assert Path("board.py").read_text() == "kaputt"
         ns = {}; exec(quelle, ns); ns["zurueck"]()
     assert Path("board.py").read_text() == "gut" and json.loads(Path("schlecht.json").read_text()) == {"board.py": [1, 2]} and not Path("probe.json").exists()
+
+
+def test_umstellung_auf_neue_website(tmp_path):
+    """Einstellungen aus 1.6: Erinnerungsfolien fallen weg, Meldungen und Ort bleiben wie sie waren."""
+    import json
+    ort = {"name": "Elsfleth", "lat": 53.2, "lon": 8.4, "hoehe": 3}
+    f = lambda typ, **k: {"id": typ, "typ": typ, "aktiv": True, "dauer": 10, "ansicht": "", "ort": None, "leer_ueberspringen": False, **k}
+    alt = {"warnung": {"popup": "schwer"}, "erinnerungen": [{"id": "x", "text": "Müll"}],
+           "folien": [f("wetter", ansicht="jetzt", ort=ort), f("erinnerungen"), f("pegel", ansicht="brake")],
+           "zwei": {"warnung": {"popup": "alle"}, "folien": [f("warnung", ort=ort), f("erinnerungen")], "pixoo": {"name": ""}, "popup": {}, "pause": False, "warn_gezeigt": []}}
+    (tmp_path / "einstellungen.json").write_text(json.dumps(alt))
+    sp = Speicher(str(tmp_path)); d = sp.daten
+    assert [x["typ"] for x in d["folien"]] == ["wetter", "pegel"] and [x["typ"] for x in d["zwei"]["folien"]] == ["warnung"]
+    w = lambda x: (x["warnung"]["unwetter"], x["warnung"]["leicht"], x["warnung"]["flut"])
+    assert w(d) == (False, False, True) and w(d["zwei"]) == (True, True, False)      # ohne Folie gab es bisher keine Meldung
+    assert d["ort"] == ort and d["warnung"]["popup"] == "schwer" and d["erinnerungen"]     # 1.6 kaeme damit noch zurecht
+    assert "erinnerungen" not in sp.oeffentlich() and "erinnerungen" not in sp.oeffentlich(2)
+    stand = (tmp_path / "einstellungen.json").read_text(); Speicher(str(tmp_path)); assert (tmp_path / "einstellungen.json").read_text() == stand

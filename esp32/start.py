@@ -108,7 +108,7 @@ def board_adresse() -> tuple[str, dict]:
             return w, {n: hole(f"{w}/api/zwei/programm/{n}") for n in ("board.py", "idm.py")}
         except (OSError, ValueError) as e:
             if getattr(e, "code", 0) == 404:
-                print("LED Control ist dort, aber zu alt. Drück auf der Website zuerst „Gerät“ und „Update laden“, danach hier Enter.")
+                print("LED Control ist dort, aber zu alt. Drück auf der Website zuerst „Einstellungen“ und „Update laden“, danach hier Enter.")
             else:
                 print(f"Unter {w} antwortet LED Control nicht ({e}).")
 

@@ -1,6 +1,6 @@
 # LED Control
 
-Web-App für den Divoom Pixoo 64 und auf Wunsch einen zweiten Bildschirm (iDotMatrix 64×64): Wetter (DWD), Gezeiten der Weser, Apple Kalender, Erinnerungen, Uhr, eigene Bilder und GIFs als Diashow.
+Web-App für den Divoom Pixoo 64 und auf Wunsch einen zweiten Bildschirm (iDotMatrix 64×64): Wetter (DWD), Gezeiten der Weser, Apple Kalender, Uhr, eigene Bilder und GIFs als Diashow.
 
 ## Installieren
 
@@ -21,7 +21,7 @@ ein vorgeschalteter Reverse Proxy (Ziel: Port 8064). Das Board hat keine Anmeldu
 
 ## Updates
 
-Unter „Gerät“ auf „Update laden“ drücken. Das Board holt die neueste Version vom Zweig `main`, prüft, ob sie startet,
+Unter „Einstellungen“ auf „Update laden“ drücken. Das Board holt die neueste Version vom Zweig `main`, prüft, ob sie startet,
 und läuft sonst mit der Version davor weiter. Einstellungen bleiben erhalten. Zugriff auf Docker braucht es dafür nicht.
 
 Eine neue Version erkennt das Board nur an einer höheren Nummer in `app/VERSION`. Ändern sich `Dockerfile`, `start.py`
@@ -51,12 +51,11 @@ Das Bluetooth-Protokoll ist nicht offiziell dokumentiert. Grundlage waren die Be
 - Wetter wird alle 15 Minuten geladen, Kalender und Unwetterwarnungen alle 5 Minuten.
 - Wetter, Vorhersage, Warnungen und die Ortsliste kommen nur vom Deutschen Wetterdienst. Gemessen wird an der nächsten Station,
   die den Wert liefert. Das kann für Temperatur und Wind eine andere sein.
-- Die Symbole bewegen sich mit etwa drei Bildern pro Sekunde, mehr schafft der Pixoo nicht. Unter „Gerät“ lässt sich das ausschalten.
+- Die Symbole bewegen sich mit etwa drei Bildern pro Sekunde, mehr schafft der Pixoo nicht. Mit „Symbole bewegen“ lässt sich das ausschalten.
 - Weser: Wasserstand am Pegel Brake von PEGELONLINE (WSV), Hoch- und Niedrigwasser und Sturmfluten aus der amtlichen
   Wasserstandsvorhersage des BSH ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.de), eigene Darstellung).
   Höhen über Pegelnull. Nicht für die Navigation und nicht als einzige Warnung benutzen.
-- Die Erinnerungen-App von Apple lässt sich nicht verbinden. Erinnerungen legst du hier in der App an.
-- „Diashow anhalten“ gibt den Pixoo wieder für die Divoom-App frei. Solange kommen auch keine Erinnerungen.
+- „Anhalten“ gibt den Pixoo wieder für die Divoom-App frei. Solange kommen auch keine Warnungen.
 - Die Datei `.env` mit `ADRESSE=0.0.0.0` gibt die Seite fürs Heimnetz frei (Handy). Ohne sie geht es nur an diesem PC.
   Es gibt keine Anmeldung, also nicht ins Internet freigeben. `start.bat` zeigt die Adresse fürs Handy an.
 - Divoom-Bilder werden einmal geladen und dann aus dem eigenen Speicher geschickt (Zufallsbilder und Zifferblätter nicht).

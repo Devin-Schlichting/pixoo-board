@@ -1,5 +1,5 @@
 """Die Diashow: Daten holen, Folien bauen, Bilder zum Pixoo schicken."""
-import asyncio, calendar, json, logging, os, time
+import asyncio, json, logging, os, time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image
@@ -17,15 +17,6 @@ PEGEL_ALLE = 3 * 60
 
 def jetzt() -> datetime:
     return datetime.now(ZONE)
-
-
-def naechste(zeit: datetime, regel: str, tag: int | None = None) -> datetime:
-    if regel == "taeglich":
-        return zeit + timedelta(days=1)
-    if regel == "woechentlich":
-        return zeit + timedelta(days=7)
-    j, m = (zeit.year + 1, 1) if zeit.month == 12 else (zeit.year, zeit.month + 1)
-    return zeit.replace(year=j, month=m, day=min(tag or zeit.day, calendar.monthrange(j, m)[1]))
 
 
 def in_nacht(n: dict, t: datetime) -> bool:
@@ -62,7 +53,6 @@ class Schau:
         self.war_pause = False
         self.popup_bis, self.popup_bild = 0.0, None
         self.popup_liste = []
-        self.geprueft = jetzt()
         self.warnungen = {}   # (lat, lon) -> {liste, um, fehler, versuch}
         self.wetter = {}      # (lat, lon) -> {daten, um, fehler, versuch}
         self.pegel = {}       # Pegel -> {daten, um, fehler, versuch}
@@ -85,6 +75,10 @@ class Schau:
     def _alle_folien(self) -> list[dict]:
         """Folien aller Bildschirme, damit Daten nur einmal geladen werden."""
         return [f for s in (self, *self.weitere) if s.da for f in s.d["folien"]]
+
+    def _will(self, *arten) -> bool:
+        """Soll mindestens ein Bildschirm diese Meldungen gross zeigen?"""
+        return any(s.d["warnung"][a] for s in (self, *self.weitere) if s.da for a in arten)
 
     # ---------- Daten ----------
     def _wetter_merken(self):
@@ -134,6 +128,8 @@ class Schau:
 
     async def _pegel_holen(self):
         gebraucht = {f["ansicht"] for f in self._alle_folien() if f["typ"] == "pegel"}
+        if self._will("flut"):
+            gebraucht.add("brake")
         for alt in set(self.pegel) - gebraucht:
             del self.pegel[alt]
         for k in gebraucht:
@@ -150,6 +146,8 @@ class Schau:
     async def _warnungen_holen(self):
         orte = {(f["ort"]["lat"], f["ort"]["lon"]): f["ort"].get("hoehe") or 0
                 for f in self._alle_folien() if f["typ"] == "warnung" and f["aktiv"] and f["ort"]}
+        if (o := self.d["ort"]) and self._will("unwetter", "leicht"):
+            orte.setdefault((o["lat"], o["lon"]), o.get("hoehe") or 0)
         for alt in set(self.warnungen) - set(orte):
             del self.warnungen[alt]
         for ort, hoehe in orte.items():
@@ -176,13 +174,15 @@ class Schau:
         zaehlt Art und Stufe, nicht die Nummer."""
         if any(not e["um"] or e["fehler"] for e in self.warnungen.values()):
             return  # bei einer Stoerung nichts vergessen, sonst kommt dieselbe Warnung doppelt
-        ab = {"alle": 0, "schwer": 2}.get(self.d["warnung"]["popup"], 9)
+        will = self.d["warnung"]
         gezeigt, neu = set(self.d["warn_gezeigt"]), set()
         orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self.d["folien"] if f["typ"] == "warnung" and f["aktiv"] and f["ort"]}
+        if o := self.d["ort"]:
+            orte.add((o["lat"], o["lon"]))
         for ort in orte & set(self.warnungen):
             for w in self._gueltig(ort):
                 k = f"{ort[0]},{ort[1]} {w['ereignis']} {w['stufe']}"
-                if wetter.STUFEN.index(w["stufe"]) < ab or w["vorab"] or k in neu:
+                if not will["unwetter" if wetter.STUFEN.index(w["stufe"]) >= 2 else "leicht"] or w["vorab"] or k in neu:
                     continue
                 neu.add(k)
                 if k not in gezeigt:
@@ -190,7 +190,7 @@ class Schau:
         for name, e in self.pegel.items():
             if e["fehler"] or not e["daten"]:
                 neu |= {k for k in gezeigt if k.startswith(f"pegel {name} ")}
-            elif ab <= 2 and any(f["typ"] == "pegel" and f["aktiv"] for f in self.d["folien"]) and (w := pegel.flut(e["daten"], time.time())):
+            elif will["flut"] and (w := pegel.flut(e["daten"], time.time())):
                 k = f"pegel {name} {w['stufe']}"
                 neu.add(k)
                 if k not in gezeigt:
@@ -276,25 +276,6 @@ class Schau:
             erg.append((tag, eintraege))
         return erg
 
-    def _erinnerung_tage(self, ansicht, t):
-        erg = []
-        heute = t.date()
-        offen = [(datetime.fromisoformat(e["zeit"]).replace(tzinfo=ZONE), e)
-                 for e in self.d["erinnerungen"] if not e["erledigt"]]
-        for tag in self._tage(ansicht, heute):
-            eintraege = []
-            for z, e in sorted(offen, key=lambda p: p[0]):
-                # Wiederholungen auch fuer die kommenden Tage zeigen
-                w = z
-                while e["wiederholung"] != "keine" and w.date() < tag:
-                    w = naechste(w, e["wiederholung"], e.get("tag"))
-                alt = w.date() < tag and tag == heute  # ueberfaellig
-                if w.date() == tag or alt:
-                    eintraege.append({"zeit": f"{w:%d.%m. %H:%M}" if alt else f"{w:%H:%M}", "titel": e["text"],
-                                      "farbe": bild.GELB, "rot": w < t, "_w": w})
-            erg.append((tag, sorted(eintraege, key=lambda e: e["_w"])))
-        return erg
-
     def bauen(self, f: dict) -> tuple[list, bool]:
         """Seiten einer Folie und ob sie leer ist."""
         t = jetzt()
@@ -332,22 +313,18 @@ class Schau:
                 return self._bewegt(f["id"], (e["um"], t.replace(second=0, microsecond=0)),
                                     lambda **p: bild.pegel(e["daten"], pegel.PEGEL[f["ansicht"]]["name"], t, **p)), False
             return bild.hinweis("Weser", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
-        if f["typ"] == "kalender":
-            if not self.d["kalender"]:
-                return bild.hinweis("Kalender", "Noch nicht verbunden"), True
-            stand = [self.termine.get(k["id"]) for k in self.d["kalender"]]
-            if not any(s and s["um"] for s in stand):
-                kaputt = any(s and s["fehler"] for s in stand)
-                return bild.hinweis("Kalender", "Nicht erreichbar" if kaputt else "Wird geladen"), False
-            tage, akzent = self._kalender_tage(f["ansicht"], t), bild.BLAU
-            leer, zeichen = "Keine Termine", "kalender"
-        else:
-            tage, akzent = self._erinnerung_tage(f["ansicht"], t), bild.GELB
-            leer, zeichen = "Alles erledigt", "haken"
+        if not self.d["kalender"]:
+            return bild.hinweis("Kalender", "Noch nicht verbunden"), True
+        stand = [self.termine.get(k["id"]) for k in self.d["kalender"]]
+        if not any(s and s["um"] for s in stand):
+            kaputt = any(s and s["fehler"] for s in stand)
+            return bild.hinweis("Kalender", "Nicht erreichbar" if kaputt else "Wird geladen"), False
+        tage = self._kalender_tage(f["ansicht"], t)
         ist_leer = not any(e for _, e in tage)
         if f["ansicht"] == "woche":
-            return bild.woche(tage, t.date(), akzent), ist_leer
-        return self._bewegt(f["id"], (repr(tage), t.date()), lambda **p: bild.liste(tage, t.date(), akzent, leer, zeichen, **p)), ist_leer
+            return bild.woche(tage, t.date(), bild.BLAU), ist_leer
+        return self._bewegt(f["id"], (repr(tage), t.date()),
+                            lambda **p: bild.liste(tage, t.date(), bild.BLAU, "Keine Termine", "kalender", **p)), ist_leer
 
     def _bewegt(self, wer: str, stand, zeichne) -> list:
         """Seiten mit bewegten Symbolen. Alle Phasen zu zeichnen dauert, deshalb nur bei neuem Stand."""
@@ -421,27 +398,9 @@ class Schau:
         nr = self._folie_nr()
         return None if nr is None else self.d["folien"][nr]
 
-    # ---------- Erinnerungen ----------
-    def _erinnerungen_pruefen(self, t: datetime):
-        geaendert = False
-        for e in self.d["erinnerungen"]:
-            if e["erledigt"]:
-                continue
-            z = datetime.fromisoformat(e["zeit"]).replace(tzinfo=ZONE)
-            if self.geprueft < z <= t and self.d["popup"]["aktiv"]:
-                self.popup_liste.append((e["id"], self._meldung(lambda **p: bild.popup(e["text"], f"{z:%H:%M} Uhr", **p))))
-            # Wiederholungen am Folgetag auf den naechsten Termin stellen
-            while e["wiederholung"] != "keine" and z.date() < t.date():
-                z = naechste(z, e["wiederholung"], e.get("tag"))
-                e["zeit"], geaendert = z.strftime("%Y-%m-%dT%H:%M"), True
-        self.geprueft = t
-        if geaendert:
-            self.sp.sichern()
-
     # ---------- Hauptschleife ----------
     async def schritt(self):
         t, uhr = jetzt(), time.monotonic()
-        self._erinnerungen_pruefen(t)
         if self.popup_bis <= uhr and self.popup_liste:
             _, self.popup_bild = self.popup_liste.pop(0)
             self.popup_bis = uhr + self.d["popup"]["dauer"]

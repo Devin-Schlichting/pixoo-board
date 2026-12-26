@@ -1,6 +1,6 @@
 """Zeichnet die Folien als 64x64-Bilder."""
 import math, unicodedata
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
@@ -252,8 +252,6 @@ def liste(tage: list[tuple[date, list[dict]]], heute: date, akzent, leer: str, b
         if not eintraege:
             if bild == "kalender":
                 zeichen.kalender(f.d, 26, 21, phase)
-            elif bild == "haken":
-                zeichen.haken(f.d, 22, 15, phase)
             f.text(32, 44 if bild else 30, leer, WEISS if bild else GRAU, mitte=True)
         for e in eintraege:
             zeilen = umbrechen(sauber(e["titel"]) or "Ohne Titel", 58, 2)
@@ -454,21 +452,3 @@ def divoom(name: str) -> list[Image.Image]:
     for i, z in enumerate(umbrechen(sauber(name) or "Bild", 60, 3)):
         f.text(32, 34 + i * 9, z, WEISS, mitte=True)
     return [f.bild]
-
-
-def popup(text: str, zeit: str, phase: int = symbole.STAND) -> Image.Image:
-    f = Flaeche()
-    f.d.rectangle((0, 0, 63, 63), None, GELB)
-    f.d.rectangle((0, 0, 63, 11), GELB)
-    f.text(3, 4, "Erinnerung", (0, 0, 0))
-    zeilen = umbrechen(sauber(text) or "Erinnerung", 56, 4)
-    if len(zeilen) <= 2:
-        zeichen.glocke(f.d, phase)
-        y = 37 if len(zeilen) == 1 else 33
-    else:
-        y = 33 - len(zeilen) * 4
-    for z in zeilen:
-        f.text(32, y, z, WEISS, mitte=True)
-        y += 9
-    f.text(32, 55, zeit, GELB, mitte=True)
-    return f.bild

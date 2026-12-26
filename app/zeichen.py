@@ -9,9 +9,6 @@ EIS, AUGE = (170, 235, 255), (20, 20, 30)
 FLOCKE = [".....#.....", "...#.#.#...", "....###....", ".#...#...#.", "..#..#..#..", "###########", "..#..#..#..",
           ".#...#...#.", "....###....", "...#.#.#...", ".....#....."]
 KREUZ = [".#.", "###", ".#."]
-GLOCKE = ["......##......", ".....#gg#.....", "....gggggg....", "...ghggggdg...", "...ghggggdg...", "...ghggggdg...",
-          "..ghgggggddg..", "..ghgggggddg..", ".ghggggggdddg.", "gggggggggggggg", "..............", ".....kkkk.....", "......kk......"]
-GLOCKENFARBE = {"g": GELB, "h": (255, 238, 150), "d": (205, 140, 20), "#": (255, 225, 110), "k": (205, 140, 20)}
 KALENDER = ["..w......w..", "rrwrrrrrrwrr", "rrwrrrrrrwrr", "rrrrrrrrrrrr", "wwwwwwwwwwww", "wwgwgwwgwgww", "wwwwwwwwwwww",
             "wwgwgwwgwgww", "wwwwwwwwwwww", "wwgwgwwwwwww", "wwwwwwwwwwww"]
 WARNARTEN = (("gewitter", "thunderstorm"), ("tauwetter", "tauwetter"), ("schnee", "snow"), ("glätte", "glaette"), ("glatteis", "glaette"),
@@ -81,15 +78,6 @@ def warnung(im: Image.Image, y: int, art: str, p: int):
         _strahlen(d, 45, y + 4, p)
     else:
         symbole.zeichne(im, 23, y, art, p)
-
-
-def glocke(d, p: int):
-    v = (0, 1, 2, 1, 0, -1, -2, -1, 0)[p % PHASEN]
-    for j, reihe in enumerate(GLOCKE):
-        _muster(d, 25 - round(v * (j - 1) / 11 * 1.5), 15 + j, [reihe], GLOCKENFARBE)
-    if abs(v) == 2:
-        x = 43 if v < 0 else 20
-        d.line((x, 18, x, 22), (255, 238, 150))
 
 
 def kalender(d, x: int, y: int, p: int):
