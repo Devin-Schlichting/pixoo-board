@@ -504,6 +504,8 @@ class Schau:
                     n = 64 * 64 * 3
                     await self.pixoo.animation([roh[i:i + n] for i in range(0, len(roh), n)], self.tempo or 1000)
                 fertig = time.monotonic()
+                if wechsel:
+                    self._neu_da()
                 self.ladezeit = {"was": self.art[1] if len(self.art) > 1 else "", "bilder": self.bild.height // 64,
                                  "sekunden": round(fertig - uhr, 2)}
                 if wechsel and not im_popup:
@@ -544,6 +546,7 @@ class Schau:
         await self.pixoo.animation([l["bilder"][nr]], 1000, 90)
         dauer = time.monotonic() - a
         if l["nr"] < 0:
+            self._neu_da()
             l["start"] = time.monotonic()
             self.ladezeit = {"was": self.art[1], "bilder": 1, "sekunden": round(dauer, 2)}
         else:
@@ -551,6 +554,11 @@ class Schau:
             self.ladezeit["live"] = round(l["dauer"], 2)
         l["nr"] = nr
         self.gesendet, self.gesendet_um = neu, time.monotonic()
+
+    def _neu_da(self):
+        """Ein neues Bild ist auf dem Geraet: fuer den Abgleich beider Bildschirme merken"""
+        if self.beide and self.beide.da and self.popup_bild is None:
+            self.beide.ist_da(self)
 
     def vergessen(self):
         """Nichts mehr ueber den Zustand des Geraets annehmen, alles neu senden."""

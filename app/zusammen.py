@@ -1,11 +1,12 @@
 """Eine Diashow fuer beide Bildschirme: dasselbe auf beiden oder ein grosses Bild ueber beide."""
-import asyncio, time
+import asyncio, statistics, time
+from collections import deque
 from PIL import Image
 from . import breit, pegel
 from .schau import WETTER_MAX_ALT, Schau, jetzt
 
-VORLAUF = 0.9 # so lange braucht der Divoom selbst fuer ein neues Bild, deshalb faengt er frueher an
-KLEIN = 12000 # bis zu so vielen Bytes laden beide gleichzeitig los
+VORLAUF = 0.4 # so lange braucht der Divoom fuer ein neues Bild, solange nichts gemessen ist
+KLEIN = 12000 # ohne Messwerte laden beide bis zu so vielen Bytes gleichzeitig los
 GEDULD = 12   # so lange wartet der Divoom hoechstens, bis das Bild per Bluetooth beim anderen ist
 
 
@@ -16,6 +17,10 @@ class Zusammen(Schau):
         self.alt = None       # was der erste noch zeigt, bis der zweite so weit ist
         self.wartet = 0.0     # seit wann
         self.neue_folie = False
+        self.frei_um = None   # seit wann der erste laden darf
+        self.wechsel = None   # laufender Bildwechsel: {start, bytes, divoom, idotmatrix}
+        self.gemessen = deque(maxlen=30)
+        self.divoom_zeiten = deque(maxlen=9)
         self.frisch = True    # gerade erst eingeschaltet
 
     @property
@@ -79,10 +84,10 @@ class Zusammen(Schau):
     # ---------- Ablauf ----------
     async def schritt(self):
         t, uhr = jetzt(), time.monotonic()
-        if self.wartet and (self.zwei.angekommen(self.version) or self.zwei.gleich_da(self.version, VORLAUF, KLEIN) or uhr - self.wartet > GEDULD):
+        if self.wartet and (self.zwei.angekommen(self.version) or self.zwei.gleich_da(self.version, self.vorlauf(), KLEIN) or uhr - self.wartet > GEDULD):
             if self.neue_folie:
                 self.bis += uhr - self.wartet   # Uebertragung geht nicht von der Anzeigedauer ab
-            self.wartet = 0.0
+            self.wartet, self.frei_um = 0.0, uhr
         vorher = (self.folie_id, self.seite)
         neu, art, tempo = self._aus_folien(t, 0 if self.wartet else uhr)
         if art[0] == "divoom":     # Bild ist noch nicht geladen, solange der Name
@@ -108,6 +113,29 @@ class Zusammen(Schau):
             erster = (wer is self.eins) == (self.anordnung in ("rechts", "unten"))
             b = b.crop((0, 0, 64, b.height) if erster else (64, 0, 128, b.height))
         return b, art, tempo
+
+    # ---------- Abgleich: wer braucht wie lange? ----------
+    def vorlauf(self) -> float:
+        return statistics.median(self.divoom_zeiten) if self.divoom_zeiten else VORLAUF
+
+    def geht_los(self, groesse: int):
+        """Der zweite Bildschirm bekommt jetzt sein neues Bild."""
+        self.wechsel = {"start": time.monotonic(), "bytes": groesse}
+
+    def ist_da(self, wer: Schau):
+        t, w = time.monotonic(), self.wechsel
+        if wer is self.eins:
+            if self.wartet or self.frei_um is None:
+                return
+            self.divoom_zeiten.append(t - self.frei_um)
+            if w:
+                w["geladen"] = round(t - self.frei_um, 2)
+            self.frei_um = None
+        if w:
+            w["divoom" if wer is self.eins else "idotmatrix"] = round(t - w["start"], 2)
+            if "divoom" in w and "idotmatrix" in w:
+                self.gemessen.append({k: v for k, v in w.items() if k != "start"})
+                self.wechsel = None
 
     def ansicht(self, b: Image.Image) -> Image.Image:
         """Fuer die Website so hinlegen, wie die Bildschirme stehen"""

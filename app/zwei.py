@@ -66,6 +66,8 @@ class Zwei(Schau):
             self.daten = SCHWARZ if aus else await asyncio.to_thread(gif, self.bild, self.tempo, ziel[1])
             self.gebaut, self.crc = ziel, binascii.crc32(self.daten)
             self.sendet = None if aus else (self.crc, time.monotonic(), len(self.daten))
+            if wechsel and self.beide and self.beide.da and not im_popup:
+                self.beide.geht_los(len(self.daten))
             self.wartet = (self.crc, uhr) if wechsel and not im_popup else None
         neu = {"an": pause or an, "hell": MIN_HELL if aus else max(MIN_HELL, hell), "art": "uhr" if pause else "bild", "bild": self.crc}
         if neu != self.zustand:
@@ -82,15 +84,15 @@ class Zwei(Schau):
         return self.uebernommen == fassung and bool(self.gebaut) and self.gebaut[0] == self.version and self.gezeigt == self.crc
 
     def gleich_da(self, fassung: int, vorlauf: float, klein: int) -> bool:
-        """Kleine Bilder sind so schnell da, dass beide zugleich anfangen. Sonst: Ist das Bild voraussichtlich in hoechstens vorlauf Sekunden da? Richtet sich danach,
-        wie lange aehnlich grosse Bilder zuletzt gebraucht haben."""
+        """Ist das Bild voraussichtlich in hoechstens vorlauf Sekunden da? Richtet sich danach,
+        wie lange aehnlich grosse Bilder zuletzt gebraucht haben. Ohne Erfahrung starten kleine sofort."""
         if not self.sendet or self.uebernommen != fassung or not self.gebaut or self.gebaut[0] != self.version:
             return False
         _, seit, n = self.sendet
-        if n <= klein:
-            return True
         frueher = [s for g, s in self.zeiten if abs(g - n) <= max(400, n * 0.2)][-5:]
-        return bool(frueher) and time.monotonic() - seit >= statistics.median(frueher) - vorlauf
+        if not frueher:
+            return n <= klein
+        return time.monotonic() - seit >= statistics.median(frueher) - vorlauf
 
     def _melden(self):
         if time.time() - self.kontakt > STILL:
@@ -107,6 +109,7 @@ class Zwei(Schau):
             if self.ble:
                 self.zeiten.append((self.sendet[2], time.monotonic() - self.sendet[1]))
             self.sendet = None
+            self._neu_da()
         if self.wartet and self.wartet[0] == bild:
             self.bis += min(15, time.monotonic() - self.wartet[1])  # Uebertragung geht nicht von der Anzeigedauer ab
             self.wartet = None

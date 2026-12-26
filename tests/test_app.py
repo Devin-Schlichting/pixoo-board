@@ -878,13 +878,15 @@ def test_leinwand_folien():
 
 
 def test_divoom_startet_rechtzeitig(s, monkeypatch):
-    """Er wartet nicht auf die Bestaetigung, sondern faengt kurz vorher an. Unbekannte Groessen wartet er ab."""
-    from app import zwei as az
+    """Er faengt so an, dass beide gleichzeitig fertig sind. Ohne Erfahrung starten kleine Bilder sofort."""
+    from app import zwei as az, zusammen as zu
     uhr = [100.0]; monkeypatch.setattr(az.time, "monotonic", lambda: uhr[0])
     z = az.Zwei(s); z.uebernommen, z.version, z.gebaut = 7, 3, (3, 1)
-    z.sendet = (1, 100.0, 5000); uhr[0] = 109
-    assert not z.gleich_da(7, .9, 3000)                     # noch nie so ein Bild uebertragen
+    z.sendet = (1, 100.0, 5000)
+    assert z.gleich_da(7, .4, 6000) and not z.gleich_da(7, .4, 3000)
     z.zeiten.extend([(5100, 2.0), (4900, 2.2), (5000, 9.0), (20000, 8.0)])
-    uhr[0] = 101.2; assert not z.gleich_da(7, .9, 3000) and z.gleich_da(7, .9, 20000)      # kleine sofort
-    uhr[0] = 101.4; assert z.gleich_da(7, .9, 3000) and not z.gleich_da(8, .9, 3000)
-    z.sendet = (1, 100.0, 20000); assert not z.gleich_da(7, .9, 3000) and z.gleich_da(7, .9, 20000)      # kleine sofort
+    uhr[0] = 101.7; assert not z.gleich_da(7, .4, 6000)
+    uhr[0] = 101.9; assert z.gleich_da(7, .4, 6000) and not z.gleich_da(8, .4, 6000)
+    b = zu.Zusammen(s, z); assert b.vorlauf() == zu.VORLAUF
+    b.geht_los(5000); uhr[0] += 1; b.wartet, b.frei_um = 0.0, uhr[0]; uhr[0] += .3; b.ist_da(s); uhr[0] += .2; b.ist_da(z)
+    assert b.gemessen[0] == {"bytes": 5000, "geladen": .3, "divoom": 1.3, "idotmatrix": 1.5} and round(b.vorlauf(), 2) == .3
