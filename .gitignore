@@ -5,3 +5,7 @@ __pycache__/
 data/
 start-log.txt
 *.tgz
+esp32/werkzeug/
+esp32/*.bin
+esp32/ergebnis.txt
+esp32/adresse.txt

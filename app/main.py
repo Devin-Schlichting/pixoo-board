@@ -1,9 +1,10 @@
-import asyncio, io, ipaddress, logging, os, re
+import asyncio, binascii, io, ipaddress, json, logging, os, re
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -11,25 +12,45 @@ from . import divoom, kalender, pixoo, symbole, update, wetter
 from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
 from .schau import Schau, in_nacht, jetzt, naechste
-from .speicher import Speicher, neue_id
+from .speicher import Speicher, neue_id, nur_pixoo
+from .zwei import Zwei
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 sp = Speicher(os.environ.get("DATEN", "/data"))
 schau: Schau = None
+zwei: Zwei = None
+nr = ContextVar("bildschirm", default=1)   # welchen Bildschirm die Anfrage meint
+
+
+async def _bildschirm(schirm: Annotated[int, Field(ge=1, le=2)] = 1):
+    if schirm == 2 and not sp.daten["zwei"]:
+        raise HTTPException(404, "Der zweite Bildschirm ist nicht eingerichtet. Lade die Seite neu.")
+    nr.set(schirm)
+
+
+def D():
+    """Einstellungen des gewaehlten Bildschirms"""
+    return sp.sicht(nr.get())
+
+
+def S() -> Schau:
+    return zwei if nr.get() == 2 else schau
 
 
 @asynccontextmanager
 async def leben(_):
-    global schau
+    global schau, zwei
     schau = Schau(sp)
-    aufgaben = [asyncio.create_task(schau.schleife()), asyncio.create_task(schau.daten_schleife())]
+    zwei = Zwei(schau)
+    schau.weitere.append(zwei)
+    aufgaben = [asyncio.create_task(schau.schleife()), asyncio.create_task(zwei.schleife()), asyncio.create_task(schau.daten_schleife())]
     yield
     for a in aufgaben:
         a.cancel()
 
 
-app = FastAPI(title="Pixoo-Board", lifespan=leben)
+app = FastAPI(title="LED Control", lifespan=leben, dependencies=[Depends(_bildschirm)])
 Uhrzeit = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 
 
@@ -66,6 +87,7 @@ class Nacht(BaseModel):
 
 class Geraet(BaseModel):
     ip: str = ""
+    name: str = Field("", max_length=20)
     helligkeit: int = Field(ge=1, le=100)
     animation: Literal["sofort", "grob", "fluessig"] = "sofort"
     wetter_bewegt: bool = True
@@ -118,7 +140,7 @@ def _finde(liste, id_):
 
 @app.get("/api/zustand")
 def zustand():
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 def _quellen(folien) -> dict:
@@ -135,7 +157,7 @@ def _quellen(folien) -> dict:
 
 @app.get("/api/status")
 def status():
-    d = sp.daten
+    d, schau = D(), S()
     quellen = {k: {"fehler": e["fehler"], "um": e["um"]} for k, e in schau.termine.items()}
     orte = {f["id"]: (schau.wetter.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("fehler", "")
             for f in d["folien"] if f["typ"] == "wetter" and f["ort"]}
@@ -145,20 +167,20 @@ def status():
     return {"stand": sp.stand, "bilder": schau.bild.height // 64, "tempo": schau.tempo, "ladezeit": schau.ladezeit, "version": schau.version, "folie": schau.folie_id, "seite": schau.seite, "seiten": schau.seiten,
             "popup": schau.popup_bild is not None, "pause": d["pause"],
             "nacht": d["pixoo"]["nacht"].get("art", "aus") if in_nacht(d["pixoo"]["nacht"], jetzt()) else "",
-            "ip": d["pixoo"]["ip"], "verbunden": schau.verbunden, "fehler": schau.fehler,
+            "ip": d["pixoo"]["ip"], "schirm": nr.get(), "schirme": 2 if sp.daten["zwei"] else 1, "verbunden": schau.verbunden, "fehler": schau.fehler,
             "kalender": quellen, "wetter": orte,
             "wetterquelle": _quellen(d["folien"]), "programm": update.VERSION, "zeit": jetzt().strftime("%Y-%m-%dT%H:%M")}
 
 
 @app.get("/api/bild.png")
 def aktuelles_bild():
-    return _png(schau.bild)
+    return _png(S().bild)
 
 
 @app.get("/api/folien/{fid}/bild.png")
 def folien_bild(fid: str):
-    f = _finde(sp.daten["folien"], fid)
-    seite = schau.bauen(f)[0][0]
+    f = _finde(D()["folien"], fid)
+    seite = S().bauen(f)[0][0]
     # Bei bewegten Symbolen die Phase nehmen, die als Standbild am besten aussieht
     y = 64 * symbole.STAND if f["typ"] not in ("bild", "divoom") and seite.height > 64 else 0
     return _png(seite.crop((0, y, 64, y + 64)))
@@ -176,27 +198,29 @@ def folien_setzen(folien: Annotated[list[Folie], Field(max_length=40)]):
             a = e["ansicht"]
             if a not in GALERIE and not (a[:6] == "datei:" and divoom.DATEI.match(a[6:])) and not re.match(r"^uhr:\d{1,7}$", a):
                 raise HTTPException(422, "Unbekanntes Divoom-Bild")
+            if nr.get() == 2 and nur_pixoo(e):
+                raise HTTPException(422, "Das kann nur der Pixoo anzeigen")
         elif e["ansicht"] not in ANSICHTEN[f.typ]:
             e["ansicht"] = ANSICHTEN[f.typ][0]
         if not e["id"] or e["id"] in ids:
             e["id"] = neue_id()
         ids.add(e["id"])
         neu.append(e)
-    sp.daten["folien"] = neu
+    D()["folien"] = neu
     sp.sichern()
     schau.neu_laden()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.post("/api/weiter", status_code=204)
 def naechstes():
-    schau.weiter()
+    S().weiter()
 
 
 @app.post("/api/folien/{fid}/zeigen", status_code=204)
 def folie_zeigen(fid: str):
-    _finde(sp.daten["folien"], fid)
-    schau.zeigen(fid)
+    _finde(D()["folien"], fid)
+    S().zeigen(fid)
 
 
 class Pause(BaseModel):
@@ -205,23 +229,23 @@ class Pause(BaseModel):
 
 @app.put("/api/pause", status_code=204)
 def pause(p: Pause):
-    sp.daten["pause"] = p.pause
+    D()["pause"] = p.pause
     sp.sichern()
 
 
 @app.put("/api/geraet")
 def geraet(g: Geraet):
-    sp.daten["pixoo"] = g.model_dump()
+    D()["pixoo"] = g.model_dump()
     sp.sichern()
-    schau.pause_bis = 0
-    return sp.oeffentlich()
+    S().pause_bis = 0
+    return sp.oeffentlich(nr.get())
 
 
 @app.put("/api/popup")
 def popup_setzen(p: Popup):
-    sp.daten["popup"] = p.model_dump()
+    D()["popup"] = p.model_dump()
     sp.sichern()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 class Warnung(BaseModel):
@@ -230,10 +254,10 @@ class Warnung(BaseModel):
 
 @app.put("/api/warnung")
 def warnung_setzen(w: Warnung):
-    sp.daten["warnung"] = w.model_dump()
+    D()["warnung"] = w.model_dump()
     sp.sichern()
     schau.neu_laden()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.post("/api/pixoo/suchen")
@@ -270,7 +294,7 @@ async def medium_neu(r: Request, name: str = "Bild", ganz: bool = False):
         raise HTTPException(422, str(e)) from e
     sp.daten["medien"].append(m)
     sp.sichern()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.get("/api/medien/{mid}.gif")
@@ -283,10 +307,12 @@ def medium_gif(mid: str):
 @app.delete("/api/medien/{mid}")
 def medium_weg(mid: str):
     sp.daten["medien"].remove(_finde(sp.daten["medien"], mid))
-    sp.daten["folien"] = [f for f in sp.daten["folien"] if not (f["typ"] == "bild" and f["ansicht"] == mid)]
+    for wo in (sp.daten, sp.daten["zwei"]):
+        if wo:
+            wo["folien"] = [f for f in wo["folien"] if not (f["typ"] == "bild" and f["ansicht"] == mid)]
     sp.sichern()
     schau.medien.weg(mid)
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 class DivoomKonto(BaseModel):
@@ -305,14 +331,14 @@ async def _divoom(aufruf):
 async def divoom_anmelden(k: DivoomKonto):
     sp.daten["divoom"] = await _divoom(divoom.anmelden(k.benutzer.strip(), divoom.fingerabdruck(k.passwort)))
     sp.sichern()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.delete("/api/divoom/konto")
 def divoom_abmelden():
     sp.daten["divoom"] = None
     sp.sichern()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.get("/api/divoom/kategorien")
@@ -380,14 +406,14 @@ def _e(e: Erinnerung) -> dict:
 def erinnerung_neu(e: Erinnerung):
     sp.daten["erinnerungen"].append({"id": neue_id(), **_e(e)})
     sp.sichern()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.put("/api/erinnerungen/{eid}")
 def erinnerung_aendern(eid: str, e: Erinnerung):
     _finde(sp.daten["erinnerungen"], eid).update(_e(e))
     sp.sichern()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.post("/api/erinnerungen/{eid}/erledigt")
@@ -400,18 +426,20 @@ def erinnerung_erledigt(eid: str):
         z = datetime.fromisoformat(e["zeit"]).replace(tzinfo=jetzt().tzinfo)
         e["zeit"] = naechste(z, e["wiederholung"], e.get("tag")).strftime("%Y-%m-%dT%H:%M")
     # Haengt die Erinnerung gerade als Vollbild oder in der Warteschlange, dann weg damit
-    schau.popup_liste = [p for p in schau.popup_liste if p[0] != eid]
-    schau.popup_bis = 0
+    for s in (schau, zwei):
+        s.popup_liste = [p for p in s.popup_liste if p[0] != eid]
+        s.popup_bis = 0
     sp.sichern()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.delete("/api/erinnerungen/{eid}")
 def erinnerung_weg(eid: str):
     sp.daten["erinnerungen"].remove(_finde(sp.daten["erinnerungen"], eid))
-    schau.popup_liste = [p for p in schau.popup_liste if p[0] != eid]
+    for s in (schau, zwei):
+        s.popup_liste = [p for p in s.popup_liste if p[0] != eid]
     sp.sichern()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 # ---------- Kalender ----------
@@ -436,7 +464,7 @@ async def icloud(i: ICloud):
                                      "benutzer": benutzer, "passwort": passwort, "kalender": liste})
     sp.sichern()
     schau.neu_laden(kalender_=True)
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.post("/api/kalender/link", status_code=201)
@@ -451,7 +479,7 @@ async def kalender_link(l: Link):
     sp.daten["kalender"].append(q)
     sp.sichern()
     schau.neu_laden(kalender_=True)
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 def _test_weg():
@@ -472,7 +500,7 @@ def testeintraege():
                                              "tag": z.day, "wiederholung": "keine", "erledigt": False, "test": True})
     sp.sichern()
     schau.neu_laden(kalender_=True)
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 class Auswahl(BaseModel):
@@ -485,7 +513,7 @@ def kalender_auswahl(kid: str, a: Auswahl):
         k["aktiv"] = k["url"] in a.aktiv
     sp.sichern()
     schau.neu_laden(kalender_=True)
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
 
 
 @app.delete("/api/kalender/{kid}")
@@ -497,7 +525,38 @@ def kalender_weg(kid: str):
         sp.daten["kalender"].remove(k)
     sp.sichern()
     schau.neu_laden()
-    return sp.oeffentlich()
+    return sp.oeffentlich(nr.get())
+
+
+# ---------- Zweiter Bildschirm ----------
+@app.get("/api/zwei/holen")
+async def zwei_holen(stand: int = -1, bild: int = -1, ble: bool = True, fehler: Annotated[str, Field(max_length=120)] = ""):
+    """Der ESP32 fragt hier staendig nach. Die Antwort kommt erst, wenn sich etwas aendert."""
+    if not sp.daten["zwei"]:
+        sp.zwei_anlegen()
+        schau.neu_laden()
+    kopf, daten = await zwei.holen(stand, bild, ble, fehler)
+    return Response(json.dumps({**kopf, "programm": _esp_dateien()}).encode() + b"\n" + daten, media_type="application/octet-stream")
+
+
+ESP = Path(__file__).parent / "esp32"
+
+
+def _esp_dateien() -> dict:
+    return {n: [len(b := (ESP / n).read_bytes()), binascii.crc32(b)] for n in ("board.py", "idm.py")}
+
+
+@app.get("/api/zwei/programm/{name}")
+def zwei_programm(name: Literal["board.py", "idm.py"]):
+    return Response((ESP / name).read_bytes(), media_type="application/octet-stream")
+
+
+@app.delete("/api/zwei", status_code=204)
+def zwei_weg():
+    if zwei.verbunden:
+        raise HTTPException(409, "Zieh zuerst den Stecker vom ESP32, sonst meldet er sich gleich wieder an.")
+    sp.daten["zwei"] = None
+    sp.sichern()
 
 
 @app.get("/api/update")

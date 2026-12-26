@@ -659,3 +659,120 @@ def test_windrichtung():
     w = {"temperatur": 4, "icon": "rain", "wind": 18, "tage": []}
     ohne = bild.wetter(w, "", "jetzt", date(2026, 12, 26))[0]                  # alter Stand ohne Richtung
     assert bild.wetter(w | {"richtung": 315}, "", "jetzt", date(2026, 12, 26))[0].tobytes() != ohne.tobytes()
+
+
+def warte_auf(p, sek=15):
+    import time
+    ende = time.monotonic() + sek
+    while time.monotonic() < ende:
+        if p():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_zweiter_bildschirm(tmp_path, monkeypatch):
+    """Echter Server, echtes ESP32-Programm, nachgebauter Bluetooth-Bildschirm."""
+    import binascii, importlib, io, json, shutil, socket, threading, uvicorn, httpx
+    from PIL import Image
+    import esp_nachbau as en
+    monkeypatch.setenv("DATEN", str(tmp_path / "d"))
+    sys.modules.pop("app.main", None)
+    m = importlib.import_module("app.main")
+    async def kein_netz(*a, **k):
+        raise wetter.WetterFehler("kein Netz")
+    monkeypatch.setattr(wetter, "laden", kein_netz)
+    monkeypatch.setattr(wetter, "warnungen", kein_netz)
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0)); port = so.getsockname()[1]
+    srv = uvicorn.Server(uvicorn.Config(m.app, port=port, log_level="warning", timeout_graceful_shutdown=1))
+    threading.Thread(target=srv.run, daemon=True).start()
+    assert warte_auf(lambda: srv.started)
+    c = httpx.Client(base_url=f"http://127.0.0.1:{port}/api/", timeout=30, trust_env=False)
+    nr = {"params": {"schirm": 2}}
+    uhr = {"typ": "uhr", "dauer": 600}
+    try:
+        assert c.get("status", **nr).status_code == 404 and c.get("status").json()["schirme"] == 1
+        c.put("folien", json=[uhr, {"typ": "divoom", "ansicht": "empfohlen", "dauer": 600}])
+        esp = tmp_path / "esp"; esp.mkdir()
+        for n in ("board.py", "idm.py"):
+            shutil.copy(m.ESP / n, esp)
+        (esp / "config.json").write_text(json.dumps({"ssid": "x", "passwort": "y", "board": f"http://127.0.0.1:{port}"}))
+        monkeypatch.chdir(esp)
+        schirm = en.Schirm()
+        board, idm = en.lade(esp, schirm)
+        b = board.Bruecke(); halt = []
+        def lauf():
+            while not halt:
+                try:
+                    b.runde()
+                except (idm.Fehler, OSError, ValueError) as e:
+                    b.fehler = str(e)
+                    b.d.trennen()
+                except en.Reset:
+                    halt.append("reset")
+        t = threading.Thread(target=lauf, daemon=True); t.start()
+        zeigt = lambda typ: (s := c.get("status", **nr).json()) and Image.open(io.BytesIO(schirm.bilder[-1])).convert("RGB").tobytes() == Image.open(io.BytesIO(c.get("bild.png", **nr).content)).convert("RGB").crop((0, 0, 64, 64)).tobytes()
+        assert warte_auf(lambda: schirm.bilder) and warte_auf(lambda: c.get("status", **nr).json()["verbunden"])
+        z = c.get("zustand", **nr).json()
+        assert [f["typ"] for f in z["folien"]] == ["uhr"] and len(z["schirme"]) == 2 and z["pixoo"]["ip"] == ""   # Divoom-Zufallsbilder kann er nicht
+        assert schirm.befehle[0][2:4] == b"\x01\x80" and warte_auf(lambda: zeigt("uhr"))
+        # Folien und Helligkeit sind unabhaengig
+        c.put("folien", json=[{"typ": "erinnerungen", "ansicht": "zwei", "dauer": 600}], **nr)
+        c.post("weiter", **nr)
+        assert [f["typ"] for f in c.get("zustand").json()["folien"]] == ["uhr", "divoom"]
+        assert warte_auf(lambda: c.get("status", **nr).json()["bilder"] > 1 and zeigt("er") and Image.open(io.BytesIO(schirm.bilder[-1])).n_frames > 1)
+        g = c.get("zustand", **nr).json()["pixoo"]
+        c.put("geraet", json={**g, "helligkeit": 1, "name": "Regal"}, **nr)
+        assert warte_auf(lambda: bytes((5, 0, 4, 128, 5)) in schirm.befehle) and c.get("zustand").json()["pixoo"]["helligkeit"] == 60
+        assert c.get("zustand").json()["schirme"] == ["", "Regal"]
+        # Nachts aus, danach wieder an
+        nacht = {"aktiv": True, "von": "00:00", "bis": "23:59", "art": "aus", "helligkeit": 1}
+        c.put("geraet", json={**g, "nacht": nacht}, **nr); assert warte_auf(lambda: schirm.befehle[-1] == bytes((5, 0, 7, 1, 0)) or bytes((5, 0, 7, 1, 0)) in schirm.befehle)
+        schirm.befehle.clear(); c.put("geraet", json=g, **nr); assert warte_auf(lambda: bytes((5, 0, 7, 1, 1)) in schirm.befehle)
+        # Pause zeigt seine eigene Uhr, danach kommt das Bild wieder
+        n = len(schirm.bilder); c.put("pause", json={"pause": True}, **nr)
+        assert warte_auf(lambda: any(x[2:4] == b"\x06\x01" for x in schirm.befehle)) and not c.get("status").json()["pause"]
+        c.put("pause", json={"pause": False}, **nr); assert warte_auf(lambda: len(schirm.bilder) > n)
+        # Erinnerung erscheint auf beiden
+        for s in (m.schau, m.zwei):
+            s.popup_liste.append(("x", bild.popup("Test", "8")))
+        assert warte_auf(lambda: c.get("status").json()["popup"] and c.get("status", **nr).json()["popup"])
+        # Verbindung reisst ab: Bild wird danach neu geschickt
+        n = len(schirm.bilder); schirm.da = False; schirm.trenne()
+        assert warte_auf(lambda: "findet den Bildschirm nicht" in c.get("status", **nr).json()["fehler"])
+        schirm.da = True
+        assert warte_auf(lambda: len(schirm.bilder) > n and c.get("status", **nr).json()["verbunden"])
+        # Grosses GIF kommt in Teilen heil an
+        im = [Image.effect_noise((64, 64), 90 + i).convert("RGB") for i in range(12)]; r = io.BytesIO(); im[0].save(r, "GIF", save_all=True, append_images=im[1:], duration=100, loop=0)
+        mid = c.post("medien?name=a", content=r.getvalue(), headers={"content-type": "application/octet-stream"}).json()["medien"][0]["id"]
+        m.zwei.popup_bis = 0
+        fs = c.put("folien", json=[{"typ": "bild", "ansicht": mid, "dauer": 600}], **nr).json()["folien"]; c.post(f"folien/{fs[0]['id']}/zeigen", **nr)
+        assert warte_auf(lambda: len(schirm.bilder[-1]) > 20000 and zeigt("bild"))
+        assert c.delete(f"medien/{mid}").status_code == 200 and c.get("zustand", **nr).json()["folien"] == []
+        # Neue Programmfassung wird vom Board geholt, die alte bleibt liegen
+        neu = tmp_path / "neu"; shutil.copytree(m.ESP, neu); (neu / "board.py").write_text((neu / "board.py").read_text() + "\n# neu\n")
+        monkeypatch.setattr(m, "ESP", neu); c.put("folien", json=[uhr], **nr)
+        assert warte_auf(lambda: halt) and (esp / "board.py").read_text().endswith("# neu\n")
+        assert not (esp / "board.py.alt").read_text().endswith("# neu\n") and json.loads((esp / "probe.json").read_text())["starts"] == 0
+        t.join(5)
+        assert c.delete("zwei").status_code == 409
+        m.zwei.kontakt = 0; m.zwei._melden()
+        assert c.delete("zwei").status_code == 204 and c.get("status").json()["schirme"] == 1
+    finally:
+        halt.append("ende") if "halt" in dir() else None
+        srv.should_exit = True
+
+
+def test_esp_nimmt_alte_fassung(tmp_path, monkeypatch):
+    """main.py stellt nach mehreren Fehlstarts die alte Fassung wieder her."""
+    import json, types
+    monkeypatch.chdir(tmp_path)
+    for n in ("board.py", "idm.py"):
+        Path(n).write_text("kaputt"); Path(n + ".alt").write_text("gut")
+    Path("probe.json").write_text(json.dumps({"programm": {"board.py": [1, 2]}, "starts": 0}))
+    quelle = (Path(__file__).parent.parent / "esp32" / "main.py").read_text().split("\nzurueck()\n")[0].replace(", machine", "")
+    for i in range(5):
+        assert Path("board.py").read_text() == "kaputt"
+        ns = {}; exec(quelle, ns); ns["zurueck"]()
+    assert Path("board.py").read_text() == "gut" and json.loads(Path("schlecht.json").read_text()) == {"board.py": [1, 2]} and not Path("probe.json").exists()

@@ -1,0 +1,88 @@
+"""Zweiter Bildschirm (iDotMatrix, 64x64). Er kann nur Bluetooth, deshalb holt ein ESP32 die Bilder hier ab."""
+import asyncio, binascii, io, time
+from PIL import Image
+from .schau import Schau, jetzt
+
+WARTEN = 20          # so lange haelt das Board eine Anfrage offen, wenn sich nichts aendert
+STILL = WARTEN + 20  # danach gilt der ESP32 als weg
+
+
+def gif(streifen: Image.Image, tempo: int) -> bytes:
+    """Alle Bilder in ein GIF. Eine gemeinsame Farbtafel, damit nichts flackert."""
+    if (farben := streifen.getcolors(256)) is not None:   # wenige Farben: jede genau treffen
+        nr = {f: i for i, (_, f) in enumerate(farben)}
+        p = Image.frombytes("P", streifen.size, bytes(nr[f] for f in streifen.getdata()))
+        p.putpalette([c for f in nr for c in f])
+    else:
+        p = streifen.quantize(256, dither=Image.Dither.NONE)
+    bilder = [p.crop((0, y, 64, y + 64)) for y in range(0, p.height, 64)]
+    b = io.BytesIO()
+    bilder[0].save(b, "GIF", save_all=True, append_images=bilder[1:], duration=max(20, tempo or 1000), loop=0, disposal=1, optimize=False)
+    return b.getvalue()
+
+
+class Zwei(Schau):
+    def __init__(self, haupt: Schau):
+        super().__init__(haupt.sp, haupt)
+        self.stand = int(time.time()) % 1_000_000_000   # nach einem Neustart garantiert ein anderer
+        self.zustand, self.daten, self.crc, self.gebaut = None, b"", 0, None
+        self.neues = asyncio.Event()
+        self.kontakt, self.ble, self.esp_fehler = 0.0, False, ""
+        self.wartet = None    # Bild, dessen Uebertragung noch laeuft: (Pruefsumme, seit wann)
+
+    @property
+    def d(self):
+        return self.sp.sicht(2)
+
+    @property
+    def da(self) -> bool:
+        return bool(self.sp.daten["zwei"])
+
+    async def _ausgeben(self, t, uhr, im_popup):
+        an, hell = self._licht(t, im_popup)
+        pause = self.d["pause"]
+        if self.gebaut != self.version:
+            nr, bild, tempo = self.version, self.bild, self.tempo
+            self.daten = await asyncio.to_thread(gif, bild, tempo)
+            self.gebaut, self.crc = nr, binascii.crc32(self.daten)
+            self.wartet = None if im_popup else (self.crc, uhr)
+        neu = {"an": pause or an, "hell": max(5, hell), "art": "uhr" if pause else "bild", "bild": self.crc}
+        if neu != self.zustand:
+            self.zustand = neu
+            self.stand += 1
+            self.neues.set()
+            self.neues = asyncio.Event()
+        self._melden()
+
+    def _melden(self):
+        if time.time() - self.kontakt > STILL:
+            self.verbunden, self.fehler = False, "Der ESP32 meldet sich nicht. Hat er Strom und WLAN?"
+        elif not self.ble:
+            self.verbunden, self.fehler = False, self.esp_fehler or "Der ESP32 sucht den Bildschirm per Bluetooth."
+        else:
+            self.verbunden, self.fehler = True, ""
+
+    async def holen(self, stand: int, bild: int, ble: bool, fehler: str) -> tuple[dict, bytes]:
+        self.kontakt, self.ble, self.esp_fehler = time.time(), ble, fehler
+        if self.wartet and self.wartet[0] == bild:
+            self.bis += min(15, time.monotonic() - self.wartet[1])  # Uebertragung geht nicht von der Anzeigedauer ab
+            self.wartet = None
+        self._melden()
+        if stand == self.stand or self.zustand is None:
+            try:
+                await asyncio.wait_for(self.neues.wait(), WARTEN if ble else 5)
+            except TimeoutError:
+                pass
+            self.kontakt = time.time()
+        z, daten = self.zustand or {"an": True, "hell": 50, "art": "nichts", "bild": 0}, self.daten
+        if z["art"] != "bild" or not z["an"] or z["bild"] == bild or binascii.crc32(daten) != z["bild"]:
+            daten = b""
+        t = jetzt()
+        return {**z, "stand": self.stand, "laenge": len(daten),
+                "zeit": [t.year % 100, t.month, t.day, t.isoweekday(), t.hour, t.minute, t.second]}, daten
+
+    async def schleife(self):
+        while True:
+            if self.da:
+                await self._runde()
+            await asyncio.sleep(0.5)

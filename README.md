@@ -1,6 +1,6 @@
-# Pixoo-Board
+# LED Control
 
-Web-App für den Divoom Pixoo 64: Wetter (DWD), Gezeiten der Weser, Apple Kalender, Erinnerungen, Uhr, eigene Bilder und GIFs als Diashow.
+Web-App für den Divoom Pixoo 64 und auf Wunsch einen zweiten Bildschirm (iDotMatrix 64×64): Wetter (DWD), Gezeiten der Weser, Apple Kalender, Erinnerungen, Uhr, eigene Bilder und GIFs als Diashow.
 
 ## Installieren
 
@@ -32,6 +32,18 @@ oder `docker-compose.yml`, muss man einmal von Hand `git pull` und `docker compo
 1. **Gerät:** IP-Adresse des Pixoo eintragen oder „Suchen“ drücken. Gib ihm im DHCP am besten eine feste IP.
 2. **Kalender:** Auf <https://account.apple.com> unter „Anmelden und Sicherheit“ ein app-spezifisches Passwort erstellen und eintragen.
 3. **Diashow:** Folien, Reihenfolge, Dauer, Ansicht und Wetterort einstellen.
+
+## Zweiter Bildschirm (iDotMatrix)
+
+Bildschirme mit dem Bluetooth-Namen `IDM-…` und 64×64 Pixeln haben kein WLAN. Ein ESP32-S3 in der Nähe holt die Bilder
+beim Board ab und schickt sie per Bluetooth weiter. Einrichten: ESP32 an einen Windows-PC mit Python stecken und
+`esp32/START.bat` starten. Sobald er sich meldet, erscheint auf der Website der Umschalter für beide Bildschirme.
+Das Programm auf dem ESP32 (`app/esp32`) erneuert sich danach selbst über das Board. Das WLAN muss 2,4 GHz haben.
+
+Das Bluetooth-Protokoll ist nicht offiziell dokumentiert. Grundlage waren die Beschreibungen von
+[python3-idotmatrix-library](https://github.com/derkalle4/python3-idotmatrix-library),
+[idotmatrix-api-client](https://github.com/markusressel/idotmatrix-api-client) und
+[homeyidotmatrix](https://github.com/fbnlrz/homeyidotmatrix).
 
 ## Gut zu wissen
 

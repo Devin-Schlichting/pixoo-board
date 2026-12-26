@@ -5,7 +5,7 @@ const GALERIE = {empfohlen: "Empfohlene Bilder", favoriten: "Meine Favoriten", a
 const TAGE = {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche"};
 const ANSICHT = {wetter: {jetzt: "Aktuell", tage: "3 Tage"}, kalender: TAGE, erinnerungen: TAGE, uhr: {}, warnung: {}, pegel: {brake: "Pegel Brake"}};
 const REGEL = {taeglich: "täglich", woechentlich: "wöchentlich", monatlich: "monatlich"};
-let Z = null, S = null, version = -1, bearbeite = null, tick = 0;
+let schirm = 1, Z = null, S = null, version = -1, bearbeite = null, tick = 0;
 
 // Element bauen; Texte immer als Text, nie als HTML
 function el(name, attr = {}, ...kinder) {
@@ -23,11 +23,14 @@ function melde(t) {
   const m = $("#meldung"); m.textContent = t; m.classList.add("da");
   clearTimeout(uhrM); uhrM = setTimeout(() => m.classList.remove("da"), 5000);
 }
+// Alles bezieht sich auf den Bildschirm, der oben ausgewaehlt ist
+const mitSchirm = p => schirm === 1 ? p : p + (p.includes("?") ? "&" : "?") + "schirm=" + schirm;
+const schirmName = n => Z.schirme[n - 1] || (n === 1 ? "Pixoo" : "iDotMatrix");
 async function api(methode, pfad, daten) {
   let r;
   try {
-    r = await fetch("/api/" + pfad, {method: methode, headers: daten ? {"Content-Type": "application/json"} : {}, body: daten ? JSON.stringify(daten) : undefined});
-  } catch { throw new Error("Das Pixoo-Board antwortet nicht. Läuft der Container?"); }
+    r = await fetch(mitSchirm("/api/" + pfad), {method: methode, headers: daten ? {"Content-Type": "application/json"} : {}, body: daten ? JSON.stringify(daten) : undefined});
+  } catch { throw new Error("LED Control antwortet nicht. Läuft der Container?"); }
   if (r.status === 204) return null;
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(typeof j?.detail === "string" ? j.detail : "Eine Eingabe passt nicht. Prüfe die Werte.");
@@ -101,7 +104,8 @@ function maleSaum() {
 addEventListener("resize", maleSaum);
 let streifen, nr = 0, lauf;
 async function zeichne() {
-  const bild = new Image(); bild.src = "/api/bild.png?" + version; await bild.decode();
+  const wer = schirm, bild = new Image(); bild.src = mitSchirm("/api/bild.png?" + version); await bild.decode();
+  if (wer !== schirm) return;
   clearInterval(lauf); streifen = bild; nr = 0; malen();
   if (S.bilder > 1) lauf = setInterval(() => { nr = (nr + 1) % (streifen.height / 64); malen(); }, Math.max(40, S.tempo));
 }
@@ -122,10 +126,10 @@ function titel(f) {
   return NAMEN[f.typ];
 }
 function standText() {
-  if (!S.ip) return ["Noch kein Pixoo eingetragen. Trag unter „Gerät“ die IP-Adresse ein.", true];
+  if (schirm === 1 && !S.ip) return ["Noch kein Pixoo eingetragen. Trag unter „Gerät“ die IP-Adresse ein.", true];
   if (S.fehler) return [S.fehler, true];
-  if (!S.verbunden) return ["Verbinde mit dem Pixoo", false];
-  if (S.pause) return ["Angehalten. Der Pixoo zeigt sein normales Zifferblatt.", false];
+  if (!S.verbunden) return ["Verbinde", false];
+  if (S.pause) return [schirm === 1 ? "Angehalten. Der Pixoo zeigt sein normales Zifferblatt." : "Angehalten. Der Bildschirm zeigt seine eigene Uhr.", false];
   if (S.popup) return ["Zeigt gerade eine Erinnerung", false];
   if (S.nacht === "aus") return ["Nachts ausgeschaltet", false];
   const f = Z.folien.find(f => f.id === S.folie);
@@ -133,11 +137,14 @@ function standText() {
 }
 async function status() {
   try {
-    S = await api("GET", "status");
+    const wer = schirm, s = await api("GET", "status").catch(e => { if (wer === 1) throw e; });
+    if (wer !== schirm) return;
+    if (!s) return await wechsle(1);     // der zweite Bildschirm wurde entfernt
+    S = s;
     if (S.version !== version) { version = S.version; await zeichne(); }
     // Wurde auf einem anderen Geraet etwas geaendert? Nicht mitten in eine Eingabe hinein neu laden.
     if (S.stand > Z.stand && !zieht && !document.activeElement?.matches("input,select")) {
-      Z = await api("GET", "zustand"); zeigeFolien(); zeigeErinnerungen(); zeigeKalender(); zeigeBilder(); zeigeGeraet(); zeigeDivoom();
+      Z = await api("GET", "zustand"); if (wer === schirm) zeigeAlles();
     }
     const [t, schlecht] = standText(), st = $("#stand");
     if (st.textContent !== t) st.textContent = t;
@@ -146,12 +153,41 @@ async function status() {
     $("#b-weiter").disabled = S.pause;
     document.querySelectorAll("#folien li").forEach(li => li.classList.toggle("laeuft", li.dataset.id === S.folie && !S.pause && !S.popup));
     if (tick++ % 8 === 0) minis();
-    fehlerZeigen();
+    fehlerZeigen(); zweiZeigen();
   } catch (e) { $("#stand").textContent = e.message; $("#stand").classList.add("schlecht"); }
-  setTimeout(status, 1000);
+  finally { setTimeout(status, 1000); }
 }
+function zeigeAlles() { zeigeSchirme(); zeigeFolien(); zeigeErinnerungen(); zeigeKalender(); zeigeBilder(); zeigeGeraet(); zeigeDivoom(); }
+
+// ---------- Zwei Bildschirme ----------
+function zeigeSchirme() {
+  const zwei = Z.schirme.length > 1;
+  $("#schirme").hidden = !zwei;
+  $("#schirme").replaceChildren(...Z.schirme.map((_, i) => el("button", {type: "button", "aria-pressed": String(i + 1 === schirm), onclick: () => wechsle(i + 1)}, schirmName(i + 1))));
+  $("#f-name").hidden = !zwei; $("#pop-wo").hidden = !zwei;
+  $("#pop-wo").textContent = `Diese Einstellung gilt für „${schirmName(schirm)}“. Die Erinnerungen selbst gelten für beide Bildschirme.`;
+  $("#k-zwei").hidden = schirm === 1; $("#f-geraet").hidden = $("#d-pixoo").hidden = schirm !== 1;
+  document.querySelectorAll(".nur-pixoo").forEach(e => { e.hidden = schirm !== 1; });
+  $("#hell").min = $("#nacht-hell").min = schirm === 1 ? 1 : 5;   // dunkler kann der iDotMatrix nicht
+}
+const wechsle = versuche(async n => {
+  const alt = schirm; schirm = n;
+  try {
+    const [z, s] = await Promise.all([api("GET", "zustand"), api("GET", "status")]);
+    if (schirm !== n) return;
+    Z = z; S = s; version = S.version; offen.clear(); await zeichne(); zeigeAlles();
+    try { localStorage.setItem("schirm", n); } catch { /* egal */ }
+  } catch (e) { schirm = alt; throw e; }
+});
+function zweiZeigen() {
+  if (schirm === 1) return;
+  $("#zwei-text").textContent = S.verbunden ? "Der ESP32 ist per WLAN mit dem Board und per Bluetooth mit dem Bildschirm verbunden." : S.fehler;
+  $("#zwei-weg").hidden = S.verbunden;
+}
+$("#zwei-weg").onclick = versuche(async () => { await api("DELETE", "zwei"); await wechsle(1); });
+$("#f-name").onsubmit = versuche(async e => { e.preventDefault(); await geraet({name: e.target.elements.name.value.trim()}); zeigeSchirme(); melde("Gespeichert"); });
 function minis() {
-  document.querySelectorAll(".mini img").forEach(i => { i.src = `/api/folien/${i.closest("li").dataset.id}/bild.png?${Date.now()}`; });
+  document.querySelectorAll(".mini img").forEach(i => { i.src = mitSchirm(`/api/folien/${i.closest("li").dataset.id}/bild.png?${Date.now()}`); });
 }
 
 // ---------- Folien ----------
@@ -258,8 +294,8 @@ function zeigeFolien() {
       el("button", {className: "griff", title: "Ziehen zum Verschieben", "aria-label": `${name} verschieben, Platz ${i + 1} von ${Z.folien.length}. Pfeiltasten hoch und runter.`,
         onpointerdown: e => ziehen(e, li),
         onkeydown: e => { const um = {ArrowUp: -1, ArrowDown: 1}[e.key]; if (um && !zieht) { e.preventDefault(); schiebe(f.id, um); } }}),
-      el("button", {className: "mini", title: "Jetzt auf dem Pixoo zeigen", "aria-label": name + " jetzt zeigen",
-        onclick: versuche(() => api("POST", `folien/${f.id}/zeigen`))}, el("img", {alt: "", draggable: false, src: `/api/folien/${f.id}/bild.png?${Date.now()}`})),
+      el("button", {className: "mini", title: "Jetzt zeigen", "aria-label": name + " jetzt zeigen",
+        onclick: versuche(() => api("POST", `folien/${f.id}/zeigen`))}, el("img", {alt: "", draggable: false, src: mitSchirm(`/api/folien/${f.id}/bild.png?${Date.now()}`)})),
       el("div", {className: "kopf"},
         el("div", {className: "titel"}, name, el("small", {}, kurzinfo(f))),
         el("label", {className: "haken", title: "In der Diashow anzeigen"}, el("input", {type: "checkbox", checked: f.aktiv, "aria-label": name + " in der Diashow anzeigen",
@@ -307,7 +343,7 @@ $("#m-datei").onchange = async e => {
       let r;
       const name = d.name.replace(/\.[^.]+$/, "").slice(0, 60);
       try {
-        r = await fetch(`/api/medien?name=${encodeURIComponent(name)}&ganz=${$("#m-ganz").checked}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: d});
+        r = await fetch(mitSchirm(`/api/medien?name=${encodeURIComponent(name)}&ganz=${$("#m-ganz").checked}`), {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: d});
       } catch { throw new Error("Hochladen hat nicht geklappt. Prüfe die Verbindung und die Größe (höchstens 20 MB)."); }
       const j = await r.json().catch(() => null);
       if (!r.ok) throw new Error(`${d.name}: ${j?.detail ?? "Fehler"}`);
@@ -454,7 +490,7 @@ const geraet = async w => { Z = await api("PUT", "geraet", {...Z.pixoo, ...w}); 
 function hellZeigen(w) { $("#hell-wert").textContent = w + " %"; $("#hell").style.setProperty("--anteil", w + "%"); }
 function zeigeGeraet() {
   const p = Z.pixoo;
-  $("#f-geraet").ip.value = p.ip; $("#hell").value = p.helligkeit; hellZeigen(p.helligkeit);
+  $("#f-name").elements.name.value = schirmName(schirm); $("#f-geraet").ip.value = p.ip; $("#hell").value = p.helligkeit; hellZeigen(p.helligkeit);
   $("#warn").value = Z.warnung.popup;
   $("#anim").value = p.animation ?? "sofort"; $("#wetter-an").checked = p.wetter_bewegt ?? true;
   $("#nacht-an").checked = p.nacht.aktiv; $("#nacht-von").value = p.nacht.von; $("#nacht-bis").value = p.nacht.bis; nachtZeigen(p.nacht.art ?? "aus", p.nacht.helligkeit ?? 1);
@@ -477,7 +513,7 @@ $("#hell").oninput = e => hellZeigen(e.target.value);
 $("#hell").onchange = versuche(e => geraet({helligkeit: +e.target.value}));
 function nachtZeigen(art, w) {
   $("#nacht-art").value = art; $("#nacht-regler").hidden = art !== "dunkel";
-  $("#nacht-hell").value = w; $("#nacht-wert").textContent = w + " %"; $("#nacht-hell").style.setProperty("--anteil", (w - 1) / 49 * 100 + "%");
+  $("#nacht-hell").value = w; $("#nacht-wert").textContent = w + " %"; { const min = +$("#nacht-hell").min; w = Math.max(min, w); $("#nacht-wert").textContent = w + " %"; $("#nacht-hell").style.setProperty("--anteil", (w - min) / (50 - min) * 100 + "%"); }
 }
 $("#nacht-hell").oninput = e => nachtZeigen("dunkel", e.target.value);
 for (const id of ["#nacht-an", "#nacht-von", "#nacht-bis", "#nacht-art", "#nacht-hell"]) $(id).onchange = versuche(() => {
@@ -532,8 +568,12 @@ function tab(n) {
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => tab(b.dataset.tab));
 
 (async () => {
-  try { Z = await api("GET", "zustand"); S = await api("GET", "status"); } catch (e) { melde(e.message); setTimeout(() => location.reload(), 4000); return; }
+  try {
+    Z = await api("GET", "zustand");
+    try { if (Z.schirme.length > 1 && localStorage.getItem("schirm") === "2") { schirm = 2; Z = await api("GET", "zustand"); } } catch { schirm = 1; }
+    S = await api("GET", "status");
+  } catch (e) { melde(e.message); setTimeout(() => location.reload(), 4000); return; }
   const start = location.hash.slice(1);
-  tab(["folien", "bilder", "divoom", "erinnerungen", "kalender", "geraet"].includes(start) ? start : Z.pixoo.ip ? "folien" : "geraet");
-  zeigeFolien(); zeigeBilder(); zeigeErinnerungen(); zeigeKalender(); zeigeGeraet(); formLeeren(); status();
+  tab(["folien", "bilder", "divoom", "erinnerungen", "kalender", "geraet"].includes(start) ? start : Z.pixoo.ip || schirm === 2 ? "folien" : "geraet");
+  zeigeAlles(); formLeeren(); status();
 })();

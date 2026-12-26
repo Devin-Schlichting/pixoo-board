@@ -10,6 +10,11 @@ def neue_id() -> str:
 BRAKE = {"name": "Brake (Unterweser)", "lat": 53.33, "lon": 8.48}
 
 
+def nur_pixoo(f: dict) -> bool:
+    """Zifferblaetter und Zufallsbilder stellt der Pixoo selbst zusammen."""
+    return f["typ"] == "divoom" and not f["ansicht"].startswith("datei:")
+
+
 def standard() -> dict:
     return {
         "pixoo": {"ip": "", "helligkeit": 60, "animation": "sofort", "nacht": {"aktiv": False, "von": "23:00", "bis": "06:30"}},
@@ -31,7 +36,26 @@ def standard() -> dict:
         "erinnerungen": [],
         "medien": [],
         "divoom": None,
+        "zwei": None,          # zweiter Bildschirm, entsteht, sobald sich sein ESP32 meldet
     }
+
+
+class Sicht:
+    """Einstellungen des zweiten Bildschirms: Folien, Helligkeit usw. sind seine eigenen,
+    Kalender, Erinnerungen und Bilder gehoeren beiden."""
+    EIGEN = ("pixoo", "pause", "popup", "warnung", "warn_gezeigt", "folien")
+
+    def __init__(self, daten: dict):
+        self.daten = daten
+
+    def _wo(self, k):
+        return self.daten["zwei"] if k in self.EIGEN else self.daten
+
+    def __getitem__(self, k):
+        return self._wo(k)[k]
+
+    def __setitem__(self, k, wert):
+        self._wo(k)[k] = wert
 
 
 class Speicher:
@@ -61,9 +85,24 @@ class Speicher:
         os.replace(tmp, self.pfad)
         self.stand += 1
 
-    def oeffentlich(self) -> dict:
+    def zwei_anlegen(self):
+        """Der zweite Bildschirm startet mit denselben Folien wie der erste."""
+        d = self.daten
+        d["zwei"] = {"pixoo": {**copy.deepcopy(d["pixoo"]), "ip": "", "name": ""}, "pause": False, "popup": dict(d["popup"]),
+                     "warnung": dict(d["warnung"]), "warn_gezeigt": list(d["warn_gezeigt"]),
+                     "folien": [{**copy.deepcopy(f), "id": neue_id()} for f in d["folien"] if not nur_pixoo(f)]}
+        self.sichern()
+
+    def sicht(self, nr: int):
+        return Sicht(self.daten) if nr == 2 else self.daten
+
+    def oeffentlich(self, nr: int = 1) -> dict:
         """Kopie fuer die Weboberflaeche, ohne Passwoerter und ohne geheime Kalender-Links."""
         d = copy.deepcopy(self.daten)
+        d["schirm"], d["schirme"] = nr, [d["pixoo"].get("name", "")] + ([d["zwei"]["pixoo"].get("name", "")] if d["zwei"] else [])
+        if nr == 2:
+            d.update(d["zwei"])
+        d.pop("zwei", None)
         d["stand"] = self.stand
         d.pop("warn_gezeigt", None)
         d["divoom"] = {"benutzer": d["divoom"]["benutzer"]} if d["divoom"] else None

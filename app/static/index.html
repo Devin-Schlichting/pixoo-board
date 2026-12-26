@@ -4,21 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#141a3a">
-<title>Pixoo-Board</title>
+<title>LED Control</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23182048' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23ffc828' d='M1 1h3v3H1z'/%3E%3Cpath fill='%2346aaff' d='M5 1h2v1H5zM5 3h2v1H5zM1 5h6v1H1zM1 7h4v1H1z'/%3E%3C/svg%3E">
 <link rel="icon" type="image/png" sizes="192x192" href="symbol-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="symbol-180.png">
-<meta name="apple-mobile-web-app-title" content="Pixoo">
+<meta name="apple-mobile-web-app-title" content="LED Control">
 <link rel="stylesheet" href="stil.css">
 </head>
 <body>
 <div class="rahmen">
   <aside>
-    <h1>Pixoo-Board</h1>
+    <h1>LED Control</h1>
+    <div class="schirme" id="schirme" role="group" aria-label="Bildschirm auswählen" hidden></div>
     <div class="pult">
       <div class="buehne">
         <canvas id="schein" width="128" height="128" aria-hidden="true"></canvas>
-        <canvas id="led" width="640" height="640" role="img" aria-label="Aktuelles Bild auf dem Pixoo"></canvas>
+        <canvas id="led" width="640" height="640" role="img" aria-label="Aktuelles Bild auf dem Bildschirm"></canvas>
       </div>
       <div class="steuer">
         <p id="stand" class="stand" role="status"></p>
@@ -77,7 +78,7 @@
         <button id="d-laden">Meine Bilder laden</button>
         <div class="breit" id="d-liste"></div>
       </div>
-      <div class="kasten">
+      <div class="kasten" id="d-pixoo">
         <h2>Zifferblätter und Zufallsbilder</h2>
         <p class="breit">Diese Folien stellt der Pixoo selbst zusammen, deshalb ohne Vorschau.</p>
         <div class="breit reihe" id="d-bereiche"></div>
@@ -109,13 +110,14 @@
       <ul id="er-liste" class="liste"></ul>
       <div class="kasten">
         <label class="haken breit"><input type="checkbox" id="pop-an"> Zur eingestellten Zeit groß anzeigen und die Diashow dafür unterbrechen</label>
+        <p class="breit" id="pop-wo" hidden></p>
         <label>Dauer in Sekunden <input type="number" id="pop-dauer" min="5" max="600"></label>
       </div>
     </section>
     <section id="t-kalender" role="tabpanel" hidden>
       <div id="kal-liste"></div>
       <div class="kasten" id="testbox">
-        <p>Noch kein Kalender verbunden? Sieh dir mit Beispielen an, wie es auf dem Pixoo aussieht.</p>
+        <p>Noch kein Kalender verbunden? Sieh dir mit Beispielen an, wie es auf dem Bildschirm aussieht.</p>
         <button id="b-test">Testeinträge anlegen</button>
       </div>
       <form id="f-icloud" class="kasten">
@@ -136,6 +138,16 @@
       </form>
     </section>
     <section id="t-geraet" role="tabpanel" hidden>
+      <div class="kasten" id="k-zwei" hidden>
+        <h2>Verbindung</h2>
+        <p class="breit" id="zwei-text"></p>
+        <button class="weg" id="zwei-weg" hidden>Bildschirm entfernen</button>
+      </div>
+      <form class="kasten" id="f-name" hidden>
+        <h2>Name</h2>
+        <label>So heißt dieser Bildschirm auf der Website <input name="name" maxlength="20" autocomplete="off"></label>
+        <button class="haupt">Speichern</button>
+      </form>
       <form id="f-geraet" class="kasten">
         <h2>Verbindung</h2>
         <p class="breit">Die IP-Adresse steht in der Divoom-App in den Geräte-Einstellungen. „Suchen“ fragt den Divoom-Server, welche Geräte in deinem Netz angemeldet sind.</p>
@@ -151,9 +163,9 @@
       </div>
       <div class="kasten">
         <h2>Animationen</h2>
-        <p class="breit">Der Pixoo braucht für jedes feine Einzelbild etwa 0,3 Sekunden. Grobe Pixelbilder sind immer sofort da.</p>
+        <p class="breit nur-pixoo">Der Pixoo braucht für jedes feine Einzelbild etwa 0,3 Sekunden. Grobe Pixelbilder sind immer sofort da.</p>
         <label class="haken breit"><input type="checkbox" id="wetter-an"> Symbole bewegen, zum Beispiel fallender Regen</label>
-        <label class="breit">Aufwendige Animationen <select id="anim"><option value="sofort">Sofort und scharf, etwas ruckelig</option><option value="grob">Sofort und flüssiger, dafür gröber</option><option value="fluessig">Scharf und flüssig, dafür mit Ladezeit</option></select></label>
+        <label class="breit nur-pixoo">Aufwendige Animationen <select id="anim"><option value="sofort">Sofort und scharf, etwas ruckelig</option><option value="grob">Sofort und flüssiger, dafür gröber</option><option value="fluessig">Scharf und flüssig, dafür mit Ladezeit</option></select></label>
       </div>
       <div class="kasten">
         <h2>Nachtmodus</h2>

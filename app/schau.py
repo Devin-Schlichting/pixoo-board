@@ -36,10 +36,12 @@ def in_nacht(n: dict, t: datetime) -> bool:
 
 
 class Schau:
-    def __init__(self, speicher):
-        self.medien = Medien(speicher.pfad.parent)
-        self.vorschau = divoom.Vorschau(speicher.pfad.parent)
+    def __init__(self, speicher, haupt=None):
+        """haupt: Diashow des ersten Bildschirms, von der die zweite Bilder und Daten mitbenutzt."""
+        self.medien = haupt.medien if haupt else Medien(speicher.pfad.parent)
+        self.vorschau = haupt.vorschau if haupt else divoom.Vorschau(speicher.pfad.parent)
         self.vorschau_versuch = {}
+        self.weitere = []     # Diashows weiterer Bildschirme
         self.runde = {}       # Folien-ID -> wievieltes eigenes Bild (Ansicht "alle")
         self.art, self.tempo = ("bild",), 0
         self.gezeichnet = {}  # Folien-ID -> (Stand, Seiten mit bewegten Symbolen)
@@ -67,11 +69,22 @@ class Schau:
         self.termine = {}     # Quellen-ID -> {liste, um, fehler, versuch}
         self.wecken = asyncio.Event()
         self.merkdatei = speicher.pfad.parent / "wetter.json"
-        self._wetter_erinnern()
+        if haupt:
+            self.warnungen, self.wetter, self.pegel, self.termine, self.wecken = haupt.warnungen, haupt.wetter, haupt.pegel, haupt.termine, haupt.wecken
+        else:
+            self._wetter_erinnern()
 
     @property
     def d(self):
         return self.sp.daten
+
+    @property
+    def da(self) -> bool:
+        return True
+
+    def _alle_folien(self) -> list[dict]:
+        """Folien aller Bildschirme, damit Daten nur einmal geladen werden."""
+        return [f for s in (self, *self.weitere) if s.da for f in s.d["folien"]]
 
     # ---------- Daten ----------
     def _wetter_merken(self):
@@ -104,7 +117,7 @@ class Schau:
         self.wetter, self.warnungen, self.pegel = wetter_, warn, stand
 
     async def _wetter_holen(self):
-        orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self.d["folien"] if f["typ"] == "wetter" and f["ort"]}
+        orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self._alle_folien() if f["typ"] == "wetter" and f["ort"]}
         for alt in set(self.wetter) - orte:
             del self.wetter[alt]
         for ort in orte:
@@ -120,7 +133,7 @@ class Schau:
                 e["fehler"] = str(x)
 
     async def _pegel_holen(self):
-        gebraucht = {f["ansicht"] for f in self.d["folien"] if f["typ"] == "pegel"}
+        gebraucht = {f["ansicht"] for f in self._alle_folien() if f["typ"] == "pegel"}
         for alt in set(self.pegel) - gebraucht:
             del self.pegel[alt]
         for k in gebraucht:
@@ -136,7 +149,7 @@ class Schau:
 
     async def _warnungen_holen(self):
         orte = {(f["ort"]["lat"], f["ort"]["lon"]): f["ort"].get("hoehe") or 0
-                for f in self.d["folien"] if f["typ"] == "warnung" and f["aktiv"] and f["ort"]}
+                for f in self._alle_folien() if f["typ"] == "warnung" and f["aktiv"] and f["ort"]}
         for alt in set(self.warnungen) - set(orte):
             del self.warnungen[alt]
         for ort, hoehe in orte.items():
@@ -150,7 +163,9 @@ class Schau:
                 self._wetter_merken()
             except wetter.WetterFehler as x:
                 e["fehler"] = str(x)
-        self._warnung_melden()
+        for s in (self, *self.weitere):
+            if s.da:
+                s._warnung_melden()
 
     def _gueltig(self, ort: tuple) -> list[dict]:
         e, t = self.warnungen.get(ort), jetzt()
@@ -163,7 +178,8 @@ class Schau:
             return  # bei einer Stoerung nichts vergessen, sonst kommt dieselbe Warnung doppelt
         ab = {"alle": 0, "schwer": 2}.get(self.d["warnung"]["popup"], 9)
         gezeigt, neu = set(self.d["warn_gezeigt"]), set()
-        for ort in self.warnungen:
+        orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self.d["folien"] if f["typ"] == "warnung" and f["aktiv"] and f["ort"]}
+        for ort in orte & set(self.warnungen):
             for w in self._gueltig(ort):
                 k = f"{ort[0]},{ort[1]} {w['ereignis']} {w['stufe']}"
                 if wetter.STUFEN.index(w["stufe"]) < ab or w["vorab"] or k in neu:
@@ -200,7 +216,7 @@ class Schau:
                 e["fehler"] = str(x)
 
     async def _vorschau_holen(self):
-        for f in list(self.d["folien"]):
+        for f in self._alle_folien():
             datei = f["ansicht"][6:] if f["typ"] == "divoom" and f["ansicht"].startswith("datei:") else None
             if datei and time.time() - self.vorschau_versuch.get(datei, 0) > 3600:
                 self.vorschau_versuch[datei] = time.time()
@@ -464,6 +480,13 @@ class Schau:
             self.version += 1
         await self._ausgeben(t, uhr, im_popup)
 
+    def _licht(self, t, im_popup) -> tuple[bool, int]:
+        """Nachts aus oder nur dunkel. Meldungen kommen immer in normaler Helligkeit."""
+        p = self.d["pixoo"]
+        nacht = not im_popup and in_nacht(p["nacht"], t)
+        dunkel = nacht and p["nacht"].get("art") == "dunkel"
+        return not nacht or dunkel, min(p["helligkeit"], p["nacht"].get("helligkeit", 1)) if dunkel else p["helligkeit"]
+
     async def _ausgeben(self, t, uhr, im_popup):
         p = self.d["pixoo"]
         if p["ip"] != self.pixoo.ip:
@@ -487,11 +510,7 @@ class Schau:
                     self.verbunden, self.fehler = True, ""
                 return
             self.war_pause = False
-            # Nachts aus oder nur dunkel. Meldungen kommen immer in normaler Helligkeit.
-            nacht = not im_popup and in_nacht(p["nacht"], t)
-            dunkel = nacht and p["nacht"].get("art") == "dunkel"
-            an = not nacht or dunkel
-            hell = min(p["helligkeit"], p["nacht"].get("helligkeit", 1)) if dunkel else p["helligkeit"]
+            an, hell = self._licht(t, im_popup)
             if not an:
                 self.live = None
             if an != self.schirm_an:
@@ -570,11 +589,14 @@ class Schau:
         """Nichts mehr ueber den Zustand des Geraets annehmen, alles neu senden."""
         self.gesendet = self.schirm_an = self.hell = self.live = None
 
+    async def _runde(self):
+        try:
+            await self.schritt()
+        except Exception:
+            log.exception("Fehler in der Diashow")
+            await asyncio.sleep(3)
+
     async def schleife(self):
         while True:
-            try:
-                await self.schritt()
-            except Exception:
-                log.exception("Fehler in der Diashow")
-                await asyncio.sleep(3)
+            await self._runde()
             await asyncio.sleep(0.03 if self.live else 0.5)
