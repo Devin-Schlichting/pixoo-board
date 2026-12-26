@@ -40,6 +40,8 @@ class Zwei(Schau):
         self.zustand, self.daten, self.crc, self.gebaut = None, b"", 0, None
         self.neues = asyncio.Event()
         self.kontakt, self.ble, self.esp_fehler = 0.0, False, ""
+        self.uebernommen = -1 # Fassung der gemeinsamen Diashow, die gerade dran ist
+        self.gezeigt = None   # Pruefsumme des Bildes, das der ESP32 zuletzt bestaetigt hat
         self.wartet = None    # Bild, dessen Uebertragung noch laeuft: (Pruefsumme, seit wann)
 
     @property
@@ -69,6 +71,12 @@ class Zwei(Schau):
             self.neues = asyncio.Event()
         self._melden()
 
+    def angekommen(self, fassung: int) -> bool:
+        """Ist das aktuelle Bild auf dem Bildschirm? Auch wahr, wenn sich das Warten nicht lohnt."""
+        if not self.verbunden or self.d["pause"] or self.popup_bild is not None or self.gebaut == "aus":
+            return True
+        return self.uebernommen == fassung and bool(self.gebaut) and self.gebaut[0] == self.version and self.gezeigt == self.crc
+
     def _melden(self):
         if time.time() - self.kontakt > STILL:
             self.verbunden, self.fehler = False, "Der ESP32 meldet sich nicht. Hat er Strom und WLAN?"
@@ -79,6 +87,7 @@ class Zwei(Schau):
 
     async def holen(self, stand: int, bild: int, ble: bool, fehler: str) -> tuple[dict, bytes]:
         self.kontakt, self.ble, self.esp_fehler = time.time(), ble, fehler
+        self.gezeigt = bild
         if self.wartet and self.wartet[0] == bild:
             self.bis += min(15, time.monotonic() - self.wartet[1])  # Uebertragung geht nicht von der Anzeigedauer ab
             self.wartet = None
@@ -100,4 +109,4 @@ class Zwei(Schau):
         while True:
             if self.da:
                 await self._runde()
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.1 if self.beide.wartet else 0.5)

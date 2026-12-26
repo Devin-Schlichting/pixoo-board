@@ -33,6 +33,7 @@ class Schau:
         self.vorschau = haupt.vorschau if haupt else divoom.Vorschau(speicher.pfad.parent)
         self.vorschau_versuch = {}
         self.weitere = []     # Diashows weiterer Bildschirme
+        self.beide = None     # gemeinsame Diashow, die beide Bildschirme uebernehmen kann
         self.runde = {}       # Folien-ID -> wievieltes eigenes Bild (Ansicht "alle")
         self.art, self.tempo = ("bild",), 0
         self.gezeichnet = {}  # Folien-ID -> (Stand, Seiten mit bewegten Symbolen)
@@ -74,7 +75,7 @@ class Schau:
 
     def _alle_folien(self) -> list[dict]:
         """Folien aller Bildschirme, damit Daten nur einmal geladen werden."""
-        return [f for s in (self, *self.weitere) if s.da for f in s.d["folien"]]
+        return [f for s in (self, *self.weitere, self.beide) if s and s.da for f in s.d["folien"]]
 
     def _will(self, *arten) -> bool:
         """Soll mindestens ein Bildschirm diese Meldungen gross zeigen?"""
@@ -415,29 +416,36 @@ class Schau:
                 self.popup_bild = None
                 f = self._folie()
                 self.bis = uhr + (f["dauer"] if f else 0)
-            f = self._folie()
-            if uhr >= self.bis or f is None or not f["aktiv"] and uhr >= self.bis:
-                self.weiter()
-                f = self._folie()
-            seiten = self.bauen(f)[0] if f else bild.uhr(t)
-            self.seiten = len(seiten)
-            self.seite = min(self.seite, self.seiten - 1)
-            neu = seiten[self.seite]
-            if f and f["typ"] == "divoom":
-                art = ("divoom", f["ansicht"])
-                # Liegt das Bild schon hier, schickt es das Board selbst. Das ist schneller,
-                # als wenn der Pixoo es jedes Mal bei Divoom holt.
-                if f["ansicht"].startswith("datei:") and (v := self.vorschau.fertig(f["ansicht"][6:])):
-                    neu, tempo = v
-                    art = ("medium", f["ansicht"])
-            elif f and f["typ"] == "bild" and (m := self.medium(f)):
-                art, tempo = ("medium", m["id"]), m["tempo"]
-            elif f and f["typ"] not in ("bild", "divoom") and neu.height > 64:
-                art, tempo = ("medium", "symbol"), symbole.TEMPO
+            neu, art, tempo = self.beide.teil(self) if self.beide and self.beide.da else self._aus_folien(t, uhr)
         if art != self.art or neu.size != self.bild.size or neu.tobytes() != self.bild.tobytes():
             self.bild, self.art, self.tempo = neu, art, tempo
             self.version += 1
         await self._ausgeben(t, uhr, im_popup)
+
+    def _aus_folien(self, t, uhr) -> tuple:
+        """Bild der laufenden Folie, wie es gesendet wird und wie schnell es sich bewegt"""
+        art, tempo, f = ("bild",), 0, self._folie()
+        if uhr >= self.bis or f is None:
+            self.weiter()
+            f = self._folie()
+        seiten = self.bauen(f)[0] if f else self._ohne_folie(t)
+        self.seiten = len(seiten)
+        self.seite = min(self.seite, self.seiten - 1)
+        neu = seiten[self.seite]
+        if f and f["typ"] == "divoom":
+            art = ("divoom", f["ansicht"])
+            # Liegt das Bild schon hier, schickt es das Board selbst. Das ist schneller,
+            # als wenn der Pixoo es jedes Mal bei Divoom holt.
+            if f["ansicht"].startswith("datei:") and (v := self.vorschau.fertig(f["ansicht"][6:])):
+                art, tempo = ("medium", f["ansicht"]), v[1]
+        elif f and f["typ"] == "bild" and (m := self.medium(f)):
+            art, tempo = ("medium", m["id"]), m["tempo"]
+        elif f and f["typ"] not in ("bild", "divoom") and neu.height > 64:
+            art, tempo = ("medium", "symbol"), symbole.TEMPO
+        return neu, art, tempo
+
+    def _ohne_folie(self, t) -> list:
+        return bild.uhr(t)
 
     def _licht(self, t, im_popup) -> tuple[bool, int]:
         """Nachts aus oder nur dunkel. Meldungen kommen immer in normaler Helligkeit."""
@@ -558,4 +566,4 @@ class Schau:
     async def schleife(self):
         while True:
             await self._runde()
-            await asyncio.sleep(0.03 if self.live else 0.5)
+            await asyncio.sleep(0.03 if self.live else 0.1 if self.beide and self.beide.wartet else 0.5)

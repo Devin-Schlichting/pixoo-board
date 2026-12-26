@@ -30,6 +30,7 @@
 <div id="stoerung" role="status"></div>
 <main>
   <section id="o-bildschirme" class="zwei" hidden>
+    <div id="zusammen" hidden><div class="reihe" id="modi" role="group" aria-label="Zusammenspiel der Bildschirme"></div><button class="still" id="b-anordnung">Anordnung ändern</button></div>
     <div class="gross">
       <div class="zeile"><h2 class="mittel" id="laeuft"></h2><button class="voll" id="b-neu" aria-expanded="false" aria-controls="auswahl">Folie hinzufügen</button></div>
       <div id="auswahl" class="feldchen" hidden><p>Was soll dazukommen?</p><div class="kacheln" id="kacheln"></div></div>
@@ -37,7 +38,8 @@
     </div>
     <div class="seite" aria-label="Einstellungen dieses Bildschirms">
       <div class="paar"><button class="voll" id="b-pause"></button><button id="b-weiter">Weiter</button></div>
-      <label class="regler"><span>Helligkeit</span><output id="hell-wert"></output><input type="range" id="hell" min="1" max="100"></label>
+      <label class="regler"><span id="hell-text">Helligkeit</span><output id="hell-wert"></output><input type="range" id="hell" min="1" max="100"></label>
+      <label class="regler" id="hell2-box" hidden><span id="hell2-text"></span><output id="hell2-wert"></output><input type="range" id="hell2" min="1" max="100"></label>
       <div class="teil">
         <label class="schalten"><span>Nachtmodus</span><input type="checkbox" id="nacht-an"></label>
         <div id="nacht">
@@ -103,6 +105,12 @@
     <h2>Einstellungen</h2>
     <div class="zwei">
       <div class="gross">
+        <div id="anordnung" hidden>
+          <h3>Wie stehen die Bildschirme?</h3>
+          <p class="leise">Zieh sie so hin, wie sie bei dir stehen. Danach richtet sich, welcher auf der Leinwand welche Hälfte zeigt.</p>
+          <div id="buehne"></div>
+          <p id="anordnung-text" role="status"></p>
+        </div>
         <h3>Was darf die Diashow unterbrechen?</h3>
         <p class="leise">Diese Meldungen erscheinen kurz groß und in normaler Helligkeit, auch nachts. Verlass dich nicht allein darauf, zum Beispiel wenn LED Control oder das Internet aus ist.</p>
         <div id="meldungen"></div>

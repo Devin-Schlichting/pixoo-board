@@ -792,3 +792,86 @@ def test_umstellung_auf_neue_website(tmp_path):
     assert d["ort"] == ort and d["warnung"]["popup"] == "schwer" and d["erinnerungen"]     # 1.6 kaeme damit noch zurecht
     assert "erinnerungen" not in sp.oeffentlich() and "erinnerungen" not in sp.oeffentlich(2)
     stand = (tmp_path / "einstellungen.json").read_text(); Speicher(str(tmp_path)); assert (tmp_path / "einstellungen.json").read_text() == stand
+
+
+def test_beide_zusammen(tmp_path, monkeypatch):
+    """Eine Diashow fuer beide: jeder zeigt seine Haelfte, und der Divoom wartet auf den langsameren."""
+    import io, json, time
+    from PIL import Image
+    from fastapi.testclient import TestClient
+    import importlib
+    monkeypatch.setenv("DATEN", str(tmp_path / "d")); sys.modules.pop("app.main", None)
+    m = importlib.import_module("app.main")
+    async def kein_netz(*a, **k):
+        raise wetter.WetterFehler("kein Netz")
+    monkeypatch.setattr(wetter, "laden", kein_netz); monkeypatch.setattr(wetter, "warnungen", kein_netz)
+    import app.zwei as az; monkeypatch.setattr(az, "WARTEN", .2)
+    bunt = Image.new("RGB", (128, 64), (250, 0, 0)); bunt.paste((0, 0, 250), (64, 0, 128, 64))
+    def png(b): r = io.BytesIO(); b.save(r, "PNG"); return r.getvalue()
+    with TestClient(m.app) as c:
+        z = {"modus": "leinwand", "anordnung": "rechts"}
+        assert c.put("/api/zusammen", json=z).status_code == 409 and c.get("/api/status?schirm=3").status_code == 404
+        mid = c.post("/api/medien?name=a", content=png(bunt), headers={"content-type": "application/octet-stream"}).json()["medien"][0]["id"]
+        c.put("/api/folien", json=[{"typ": "bild", "ansicht": mid, "dauer": 600}, {"typ": "uhr", "dauer": 600}, {"typ": "divoom", "ansicht": "empfohlen"}])
+        halt = {"stand": -1, "bild": -1}
+        def hole(bestaetigen=True):
+            kopf, _, daten = c.get("/api/zwei/holen", params=halt).content.partition(b"\n")
+            k = json.loads(kopf); halt["stand"] = k["stand"]
+            if bestaetigen and daten: halt["bild"] = k["bild"]
+            return k
+        hole()
+        c.put("/api/folien?schirm=2", json=[{"typ": "uhr", "dauer": 600}])
+        d = c.put("/api/zusammen", json=z).json()
+        assert d["zusammen"] == z and [f["typ"] for f in c.get("/api/zustand?schirm=3").json()["folien"]] == ["bild", "uhr"]
+        assert [f["typ"] for f in c.get("/api/zustand?schirm=2").json()["folien"]] == ["uhr"]     # eigene Folien bleiben erhalten
+        farbe = lambda n: Image.open(io.BytesIO(c.get(f"/api/bild.png?schirm={n}").content)).convert("RGB").getpixel((40, 32))
+        rot, blau = (250, 0, 0), (0, 0, 250)
+        assert warte_auf(lambda: hole() and (farbe(1), farbe(2)) == (rot, blau))
+        c.put("/api/zusammen", json={**z, "anordnung": "links"}); assert warte_auf(lambda: hole() and (farbe(1), farbe(2)) == (blau, rot))
+        assert Image.open(io.BytesIO(c.get("/api/bild.png?schirm=3").content)).size == (128, 64)
+        # Uebereinander: oben und unten beide Farben, aber die Website bekommt ein hohes Bild
+        c.put("/api/zusammen", json={**z, "anordnung": "unten"}); assert warte_auf(lambda: hole() and Image.open(io.BytesIO(c.get("/api/bild.png?schirm=3").content)).size == (64, 128))
+        c.put("/api/zusammen", json=z); assert warte_auf(lambda: hole() and (farbe(1), farbe(2)) == (rot, blau))
+        assert warte_auf(lambda: hole() and not m.beide.wartet)
+        # Naechste Folie: Solange der zweite sein Bild nicht bestaetigt hat, bleibt beim ersten das alte stehen
+        c.post("/api/weiter?schirm=3")
+        assert warte_auf(lambda: hole(False) and farbe(2) != blau)
+        time.sleep(1); assert farbe(1) == rot and m.beide.wartet
+        halt["stand"] = -1; assert warte_auf(lambda: hole() and farbe(1) != rot)
+        # Beide gleich
+        c.put("/api/zusammen", json={**z, "modus": "gleich"})
+        assert warte_auf(lambda: hole() and m.schau.bild.tobytes() == m.zwei.bild.tobytes())
+        assert c.put("/api/folien?schirm=3", json=[{"typ": "divoom", "ansicht": "empfohlen"}]).status_code == 422
+        assert c.delete(f"/api/medien/{mid}").status_code == 200 and [f["typ"] for f in c.get("/api/zustand?schirm=3").json()["folien"]] == ["uhr"]
+        c.put("/api/zusammen", json={**z, "modus": "getrennt"}); assert c.get("/api/status").json()["schirme"] == 2
+
+
+def test_breite_bilder(tmp_path):
+    """Alte 64er-Bilder werden fuer die Leinwand gestreckt, neue liegen in voller Breite da."""
+    from PIL import Image
+    from app import breit
+    from app.medien import Medien
+    q = Image.new("RGB", (64, 64)); q.paste((255, 0, 0), (0, 16, 32, 48)); q.paste((0, 0, 255), (32, 16, 64, 48))
+    for hoch in (False, True):
+        assert breit.strecken(q, hoch).size == (128, 64)
+    assert [breit.strecken(q, False).getpixel((x, 30)) for x in (5, 120)] == [(255, 0, 0), (0, 0, 255)]
+    md = Medien(tmp_path); m = md.neu("a", _gif(5, 100), False)
+    assert all(md.streifen(m["id"], f).size == (128, 320) for f in ("breit", "hoch"))
+    (md.ordner / f"{m['id']}-breit.png").unlink(); md.puffer.clear()
+    assert md.streifen(m["id"], "breit").size == (128, 320)
+    md.weg(m["id"]); assert not list(md.ordner.iterdir())
+
+
+def test_leinwand_folien():
+    from datetime import date, datetime, timezone, timedelta
+    from app import breit
+    t = datetime(2026, 12, 27, 12, tzinfo=timezone.utc); s = t.timestamp()
+    tage = [{"datum": (t.date() + timedelta(days=i)).isoformat(), "min": -12, "max": 30, "regen": 100, "icon": "rain"} for i in range(8)]
+    w = {"tage": tage, "temperatur": 4.0, "wind": 18, "richtung": 315, "icon": "rain"}
+    for n, a in ((8, "jetzt"), (8, "tage"), (3, "tage"), (1, "jetzt")):
+        assert breit.wetter({**w, "tage": tage[:n]}, "Brake", a, t.date()).size == (128, 64)
+    e = [{"art": "HW", "zeit": s + i * 20000, "hoehe": 410.0, "ueber": 200, "stufe": "Sturmflut"} for i in range(1, 4)]
+    p = {"ereignisse": e, "kurve": [[s - 9e4, 50.0], [s, 300.0], [s + 9e4, 80.0]], "stand": 300.0, "gemessen": s, "trend": -1}
+    for hoch in (False, True):
+        for x in (p, {**p, "stand": None, "trend": None, "gemessen": 0}, {**p, "kurve": [], "stand": None, "trend": None, "ereignisse": []}):
+            assert breit.pegel(x, "Brake", t, hoch).size == (128, 64)

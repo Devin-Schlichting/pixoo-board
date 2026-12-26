@@ -98,3 +98,7 @@ Der Pi braucht ein 64-Bit-System (`uname -m` zeigt `aarch64`), Docker mit Compos
 pip install -r requirements.txt pytest
 python -m pytest tests     # braucht Port 80 für den simulierten Pixoo
 ```
+
+## Beide Bildschirme zusammen
+
+Mit zwei Bildschirmen gibt es unter „Bildschirme“ drei Möglichkeiten: **Getrennt**, **Beide gleich** und **Leinwand** (ein Bild mit 128x64 Pixeln über beide, übereinander 64x128). Wie sie stehen, ziehst du unter „Einstellungen“ zurecht. Der Divoom wartet beim Wechsel, bis das Bild per Bluetooth beim iDotMatrix angekommen ist.
