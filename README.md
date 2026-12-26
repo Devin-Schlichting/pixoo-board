@@ -16,6 +16,9 @@ docker compose up -d --build
 Danach: `http://IP-DES-RECHNERS:8064`. Ohne die Datei `.env` geht die Seite nur auf dem Rechner selbst.
 Unter Windows geht auch ein Doppelklick auf `start.bat`.
 
+Nimm die IP-Adresse, keinen Namen mit der Endung `.app` oder `.dev`: Dafür verlangen Browser immer HTTPS, und das kann nur
+ein vorgeschalteter Reverse Proxy (Ziel: Port 8064). Das Board hat keine Anmeldung, also nur im Heimnetz freigeben.
+
 ## Updates
 
 Unter „Gerät“ auf „Update laden“ drücken. Das Board holt die neueste Version vom Zweig `main`, prüft, ob sie startet,
