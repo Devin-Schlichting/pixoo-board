@@ -581,3 +581,27 @@ def test_wetter_bewegt(tmp_path, request):
     s.d["pixoo"]["wetter_bewegt"] = False
     n = len(p.bilder); asyncio.run(lauf(6))
     assert s.bild.height == 64 and not s.live and len(p.bilder) == n + 1
+
+
+def test_symbole_ueberall(tmp_path):
+    from app import pegel, symbole, zeichen
+    j = datetime(2026, 12, 26, 20, 10, tzinfo=Z)
+    w = lambda n, von=-1, bis=6: {"ereignis": n, "stufe": "minor", "vorab": False, "von": j + timedelta(hours=von), "bis": bis and j + timedelta(hours=bis)}
+    paare = {"Windböen": "wind", "Schweres Gewitter mit Orkanböen": "thunderstorm", "Starkes Tauwetter": "tauwetter", "Schneeverwehung": "snow", "Glätte": "glaette",
+             "Strenger Frost": "frost", "Starke Hitze": "hitze", "Ergiebiger Dauerregen": "heavy", "Nebel": "fog", "Etwas Neues": None}
+    assert {k: zeichen.warnart(k) for k in paare} == paare
+    for n in paare:
+        for von, bis in ((-1, 6), (2, 3), (2, 20), (2, None), (-1, None)):
+            seiten = bild.bewegt(lambda p: bild.warnungen([w(n, von, bis)], "Brake", j, p))
+            assert len(seiten) == 1 and seiten[0].size == (64, 576)
+    tag = date(2026, 12, 26)
+    a, b = bild.bewegt(lambda p: bild.liste([(tag, []), (tag + timedelta(days=1), [{"zeit": "8:00", "titel": "Zahnarzt", "farbe": bild.BLAU}])], tag, bild.BLAU, "Keine Termine", "kalender", p))
+    assert a.height == 576 and b.height == 64        # nur wo sich etwas bewegt
+    s = sm.Schau(Speicher(str(tmp_path)))
+    s.d["folien"] = [{"id": "e", "typ": "erinnerungen", "aktiv": True, "dauer": 10, "ansicht": "heute", "ort": None, "leer_ueberspringen": False}]
+    asyncio.run(s.schritt())
+    assert s.bild.height == 576 and s.art == ("medium", "symbol")
+    s.popup_liste.append(("x", s._meldung(lambda **p: bild.popup("Müll", "8", **p)))); asyncio.run(s.schritt())
+    assert s.bild.height == 576 and s.popup_bild is not None
+    s.d["pixoo"]["wetter_bewegt"] = False
+    assert s._meldung(lambda **p: bild.popup("Müll", "8", **p)).height == 64 and s.bauen(s.d["folien"][0])[0][0].height == 64

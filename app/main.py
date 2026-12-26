@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-from . import divoom, kalender, pixoo, update, wetter
+from . import divoom, kalender, pixoo, symbole, update, wetter
 from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
 from .schau import Schau, in_nacht, jetzt, naechste
@@ -155,7 +155,11 @@ def aktuelles_bild():
 
 @app.get("/api/folien/{fid}/bild.png")
 def folien_bild(fid: str):
-    return _png(schau.bauen(_finde(sp.daten["folien"], fid))[0][0].crop((0, 0, 64, 64)))
+    f = _finde(sp.daten["folien"], fid)
+    seite = schau.bauen(f)[0][0]
+    # Bei bewegten Symbolen die Phase nehmen, die als Standbild am besten aussieht
+    y = 64 * symbole.STAND if f["typ"] not in ("bild", "divoom") and seite.height > 64 else 0
+    return _png(seite.crop((0, y, 64, y + 64)))
 
 
 @app.put("/api/folien")

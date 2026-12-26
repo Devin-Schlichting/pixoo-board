@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
-from . import pegel as pg, symbole
+from . import pegel as pg, symbole, zeichen
 
 B = 64
 _ttf = Path(__file__).parent / "fonts" / "Tiny5.ttf"
@@ -137,12 +137,20 @@ def hinweis(kopf: str, text: str, farbe=GRAU) -> list[Image.Image]:
     return [f.bild]
 
 
-def wetter_bewegt(daten: dict, ort: str, ansicht: str, heute: date) -> list[Image.Image]:
-    """Alle Phasen untereinander in einem Bild, wie bei einem GIF."""
-    streifen = Image.new("RGB", (B, B * symbole.PHASEN))
-    for p in range(symbole.PHASEN):
-        streifen.paste(wetter(daten, ort, ansicht, heute, p)[0], (0, B * p))
-    return [streifen]
+def bewegt(seiten_je_phase) -> list[Image.Image]:
+    """Ruft die Zeichenfunktion fuer jede Phase auf. Seiten, auf denen sich etwas bewegt,
+    werden zu einem Streifen mit allen Phasen untereinander, wie bei einem GIF."""
+    phasen = [seiten_je_phase(p) for p in range(symbole.PHASEN)]
+    erg = []
+    for seite in zip(*phasen):
+        if all(x.tobytes() == seite[0].tobytes() for x in seite):
+            erg.append(seite[0])
+            continue
+        streifen = Image.new("RGB", (B, B * len(seite)))
+        for p, x in enumerate(seite):
+            streifen.paste(x, (0, B * p))
+        erg.append(streifen)
+    return erg
 
 
 def wetter(daten: dict, ort: str, ansicht: str, heute: date, phase: int = symbole.STAND) -> list[Image.Image]:
@@ -207,7 +215,7 @@ def _kopf(f, tag, heute, farbe):
     f.text(62, 3, f"{tag.day}.{tag.month}.", WEISS, rechts=True)
 
 
-def liste(tage: list[tuple[date, list[dict]]], heute: date, akzent, leer: str) -> list[Image.Image]:
+def liste(tage: list[tuple[date, list[dict]]], heute: date, akzent, leer: str, bild: str = "", phase: int = symbole.STAND) -> list[Image.Image]:
     """Eintraege: {zeit, titel, farbe, rot}. Passt es nicht, gibt es weitere Seiten."""
     seiten = []
     for tag, eintraege in tage:
@@ -215,8 +223,11 @@ def liste(tage: list[tuple[date, list[dict]]], heute: date, akzent, leer: str) -
         _kopf(f, tag, heute, akzent)
         start, y = len(seiten), 13
         if not eintraege:
-            for i, z in enumerate(umbrechen(leer, 60, 2)):
-                f.text(32, 30 + i * 9, z, GRAU, mitte=True)
+            if bild == "kalender":
+                zeichen.kalender(f.d, 26, 21, phase)
+            elif bild == "haken":
+                zeichen.haken(f.d, 22, 15, phase)
+            f.text(32, 44 if bild else 30, leer, WEISS if bild else GRAU, mitte=True)
         for e in eintraege:
             zeilen = umbrechen(sauber(e["titel"]) or "Ohne Titel", 58, 2)
             hoehe = 8 * (len(zeilen) + bool(e["zeit"])) - 1
@@ -280,35 +291,48 @@ def _uhrzeit(z: datetime, jetzt: datetime) -> str:
     return f"{z:%H:%M}" if z.date() == jetzt.date() else f"{TAGE[z.weekday()]} {z:%H:%M}"
 
 
-def warnungen(liste: list[dict], ort: str, jetzt: datetime) -> list[Image.Image]:
+def warnungen(liste: list[dict], ort: str, jetzt: datetime, phase: int = symbole.STAND) -> list[Image.Image]:
     if not liste:
         f = Flaeche()
         f.text(32, 3, kuerzen(sauber(ort.split(" (")[0]), 60), GRAU, mitte=True)
-        f.d.line((22, 29, 29, 36), (76, 217, 100), 2)
-        f.d.line((29, 36, 42, 21), (76, 217, 100), 2)
+        zeichen.haken(f.d, 22, 15, phase)
         f.text(32, 47, "Keine Warnung", WEISS, mitte=True)
         return [f.bild]
     seiten = []
     for w in liste:
         f, farbe = Flaeche(), WARNFARBE[w["stufe"]]
+        # Zeitraum: kurz in einer Zeile, sonst in zweien
+        von = w["von"] if w["von"] and w["von"] > jetzt else None
+        bis = "bis " + _uhrzeit(w["bis"], jetzt) if w["bis"] else ""
+        if von and w["bis"] and von.date() == w["bis"].date() and breite(kurz := f"{_uhrzeit(von, jetzt)}-{w['bis']:%H:%M}") <= 60:
+            zeiten = [kurz]
+        else:
+            zeiten = [z for z in ("ab " + _uhrzeit(von, jetzt) if von else "" if bis else "jetzt", bis) if z]
+        art, name = zeichen.warnart(w["ereignis"]), sauber(w["ereignis"])
+        zeilen = umbrechen(name, 58, 4)
+        if art and len(zeilen) <= 2:
+            zeichen.warnung(f.bild, 14, art, phase)
+            if len(zeiten) == 1:
+                y, zy = 39 if len(zeilen) == 1 else 36, 54
+            else:
+                y, zy = (36, 46) if len(zeilen) == 1 else (34, 49)
+            schritt, zs = 8 if len(zeiten) == 1 else 7, 8 if len(zeilen) == 1 else 7
+        elif len(zeilen) == 4:
+            y, zy, schritt, zs = 15, 47 if len(zeiten) > 1 else 52, 8, 8
+        else:  # langer Text: ohne Bild, damit nichts abgeschnitten wird
+            y, zy, schritt, zs = 28 - len(zeilen) * 4, 44 if len(zeiten) > 1 else 50, 9, 9
+        for i, z in enumerate(zeilen):
+            f.text(32, y + i * schritt, z, WEISS, mitte=True)
+        for i, z in enumerate(zeiten):
+            f.text(32, zy + i * zs, z, farbe, mitte=True)
         f.d.rectangle((0, 0, 63, 63), None, farbe)
         f.d.rectangle((0, 0, 63, 12), farbe)
         schrift = (0, 0, 0) if w["stufe"] in ("minor", "moderate") else WEISS
-        f.d.polygon(((8, 2), (3, 10), (13, 10)), schrift)
-        f.d.line((8, 5, 8, 7), farbe)
-        f.d.point((8, 9), farbe)
+        if phase % symbole.PHASEN < 7:  # Dreieck blinkt
+            f.d.polygon(((8, 2), (3, 10), (13, 10)), schrift)
+            f.d.line((8, 5, 8, 7), farbe)
+            f.d.point((8, 9), farbe)
         f.text(17, 5, "Vorabinfo" if w.get("vorab") else "Unwetter" if w["stufe"] in ("severe", "extreme") else "Warnung", schrift)
-        zeilen = umbrechen(sauber(w["ereignis"]), 58, 3)
-        y = 28 - len(zeilen) * 4
-        for z in zeilen:
-            f.text(32, y, z, WEISS, mitte=True)
-            y += 9
-        if w["von"] and w["von"] > jetzt:
-            f.text(32, 44, "ab " + _uhrzeit(w["von"], jetzt), farbe, mitte=True)
-        else:
-            f.text(32, 44, "jetzt", farbe, mitte=True)
-        if w["bis"]:
-            f.text(32, 53, "bis " + _uhrzeit(w["bis"], jetzt), farbe, mitte=True)
         seiten.append(f.bild)
     return seiten
 
@@ -328,7 +352,7 @@ def _pfeil(d, x, y, richtung, farbe):
         d.rectangle((x, y + 1, x + 8, y + 3), farbe)
 
 
-def pegel(daten: dict, name: str, jetzt: datetime) -> list[Image.Image]:
+def pegel(daten: dict, name: str, jetzt: datetime, phase: int = symbole.STAND) -> list[Image.Image]:
     f, t = Flaeche(), jetzt.timestamp()
     warn = pg.flut(daten, t)
     if warn:
@@ -352,7 +376,10 @@ def pegel(daten: dict, name: str, jetzt: datetime) -> list[Image.Image]:
         x = f.gross(3, 14, z, farbe)
         f.text(x, 23, "m", GRAU)
         if trend is not None:
-            _pfeil(f.d, 53, 18, trend, TUERKIS if trend > 0 else BLAU if trend < 0 else GRAU)
+            c, zug = TUERKIS if trend > 0 else BLAU if trend < 0 else GRAU, (0, 0, 1, 2, 2, 1, 0, 0, 0)[phase % symbole.PHASEN]
+            if trend:
+                _pfeil(f.d, 53, 18 + trend * (6 - zug), trend, tuple(k // 3 for k in c))
+            _pfeil(f.d, 53, 18 - trend * zug, trend, c)
     # Kurve: 4 Stunden zurueck, 14 voraus
     von, bis = t - 4 * 3600, t + 14 * 3600
     punkte = [pg.hoehe_um(daten["kurve"], von + (bis - von) * i / 63) for i in range(64)]
@@ -376,18 +403,18 @@ def pegel(daten: dict, name: str, jetzt: datetime) -> list[Image.Image]:
     return [f.bild]
 
 
-def sturmflut(e: dict, name: str, jetzt: datetime) -> Image.Image:
+def sturmflut(e: dict, name: str, jetzt: datetime, phase: int = symbole.STAND) -> Image.Image:
     f, farbe = Flaeche(), FLUTFARBE[e["stufe"]]
+    zeichen.wellen(f.d, 49, 62, phase)
     f.d.rectangle((0, 0, 63, 63), None, farbe)
     f.d.rectangle((0, 0, 63, 12), farbe)
     f.text(32, 4, "Sturmflut", WEISS, mitte=True)
-    if e["stufe"] != "Sturmflut":
-        f.text(32, 16, e["stufe"].rsplit(" ", 1)[0], farbe, mitte=True)
-    z = _meter(e["hoehe"], 1)
-    x = 32 - (gross_breite(z) + 8) // 2
-    f.text(f.gross(x, 25, z), 34, "m", GRAU)
-    f.text(32, 44, sauber("Weser " + name), GRAU, mitte=True)
-    f.text(32, 53, _uhrzeit(datetime.fromtimestamp(e["zeit"], jetzt.tzinfo), jetzt), farbe, mitte=True)
+    schwer = e["stufe"] != "Sturmflut"
+    if schwer:
+        f.text(32, 15, e["stufe"].rsplit(" ", 1)[0], farbe, mitte=True)
+    z, y = _meter(e["hoehe"], 1), 23 if schwer else 18
+    f.text(f.gross(32 - (gross_breite(z) + 8) // 2, y, z), y + 9, "m", GRAU)
+    f.text(32, 41 if schwer else 38, _uhrzeit(datetime.fromtimestamp(e["zeit"], jetzt.tzinfo), jetzt), farbe, mitte=True)
     return f.bild
 
 
@@ -402,13 +429,17 @@ def divoom(name: str) -> list[Image.Image]:
     return [f.bild]
 
 
-def popup(text: str, zeit: str) -> Image.Image:
+def popup(text: str, zeit: str, phase: int = symbole.STAND) -> Image.Image:
     f = Flaeche()
     f.d.rectangle((0, 0, 63, 63), None, GELB)
     f.d.rectangle((0, 0, 63, 11), GELB)
     f.text(3, 4, "Erinnerung", (0, 0, 0))
     zeilen = umbrechen(sauber(text) or "Erinnerung", 56, 4)
-    y = 33 - len(zeilen) * 4
+    if len(zeilen) <= 2:
+        zeichen.glocke(f.d, phase)
+        y = 37 if len(zeilen) == 1 else 33
+    else:
+        y = 33 - len(zeilen) * 4
     for z in zeilen:
         f.text(32, y, z, WEISS, mitte=True)
         y += 9

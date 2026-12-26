@@ -42,7 +42,7 @@ class Schau:
         self.vorschau_versuch = {}
         self.runde = {}       # Folien-ID -> wievieltes eigenes Bild (Ansicht "alle")
         self.art, self.tempo = ("bild",), 0
-        self.gezeichnet = {}  # Folien-ID -> (Stand, bewegtes Wetterbild)
+        self.gezeichnet = {}  # Folien-ID -> (Stand, Seiten mit bewegten Symbolen)
         self.sp = speicher
         self.pixoo = Pixoo()
         self.index, self.seite, self.bis = -1, 0, 0.0
@@ -170,7 +170,7 @@ class Schau:
                     continue
                 neu.add(k)
                 if k not in gezeigt:
-                    self.popup_liste.append(("warnung", bild.warnungen([w], "", jetzt())[0]))
+                    self.popup_liste.append(("warnung", self._meldung(lambda **p: bild.warnungen([w], "", jetzt(), **p)[0])))
         for name, e in self.pegel.items():
             if e["fehler"] or not e["daten"]:
                 neu |= {k for k in gezeigt if k.startswith(f"pegel {name} ")}
@@ -178,7 +178,7 @@ class Schau:
                 k = f"pegel {name} {w['stufe']}"
                 neu.add(k)
                 if k not in gezeigt:
-                    self.popup_liste.append(("warnung", bild.sturmflut(w, pegel.PEGEL[name]["name"], jetzt())))
+                    self.popup_liste.append(("warnung", self._meldung(lambda **p: bild.sturmflut(w, pegel.PEGEL[name]["name"], jetzt(), **p))))
         if neu != gezeigt:
             self.d["warn_gezeigt"] = sorted(neu)
             self.sp.sichern()
@@ -292,7 +292,8 @@ class Schau:
             if not liste and (not e or time.time() - e["um"] > 3600):
                 # Lieber sagen, dass nichts bekannt ist, als faelschlich Entwarnung geben
                 return bild.hinweis("Warnungen", "Nicht abrufbar" if e and e["fehler"] else "Wird geladen"), not (e and e["fehler"])
-            return bild.warnungen(liste, f["ort"]["name"], t), not liste
+            return self._bewegt(f["id"], (repr(liste), f["ort"]["name"], t.replace(second=0, microsecond=0)),
+                                lambda **p: bild.warnungen(liste, f["ort"]["name"], t, **p)), not liste
         if f["typ"] == "bild":
             m = self.medium(f)
             return ([self.medien.streifen(m["id"])], False) if m else (bild.hinweis("Bilder", "Noch keine Bilder"), True)
@@ -306,18 +307,14 @@ class Schau:
             e = self.wetter.get((f["ort"]["lat"], f["ort"]["lon"]))
             if e and e["daten"] and time.time() - e["um"] < WETTER_MAX_ALT:
                 name = f["ort"]["name"] if f.get("ort_zeigen", True) else ""
-                if not self.d["pixoo"].get("wetter_bewegt", True):
-                    return bild.wetter(e["daten"], name, f["ansicht"], t.date()), False
-                # Neun Bilder zu zeichnen dauert, deshalb nur bei neuen Daten
-                merk = (e["um"], name, f["ansicht"], t.date())
-                if self.gezeichnet.get(f["id"], (None,))[0] != merk:
-                    self.gezeichnet[f["id"]] = (merk, bild.wetter_bewegt(e["daten"], name, f["ansicht"], t.date()))
-                return self.gezeichnet[f["id"]][1], False
+                return self._bewegt(f["id"], (e["um"], name, f["ansicht"], t.date()),
+                                    lambda **p: bild.wetter(e["daten"], name, f["ansicht"], t.date(), **p)), False
             return bild.hinweis("Wetter", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
         if f["typ"] == "pegel":
             e = self.pegel.get(f["ansicht"])
             if e and e["daten"] and time.time() - e["um"] < WETTER_MAX_ALT:
-                return bild.pegel(e["daten"], pegel.PEGEL[f["ansicht"]]["name"], t), False
+                return self._bewegt(f["id"], (e["um"], t.replace(second=0, microsecond=0)),
+                                    lambda **p: bild.pegel(e["daten"], pegel.PEGEL[f["ansicht"]]["name"], t, **p)), False
             return bild.hinweis("Weser", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
         if f["typ"] == "kalender":
             if not self.d["kalender"]:
@@ -327,14 +324,28 @@ class Schau:
                 kaputt = any(s and s["fehler"] for s in stand)
                 return bild.hinweis("Kalender", "Nicht erreichbar" if kaputt else "Wird geladen"), False
             tage, akzent = self._kalender_tage(f["ansicht"], t), bild.BLAU
-            leer = "Keine Termine"
+            leer, zeichen = "Keine Termine", "kalender"
         else:
             tage, akzent = self._erinnerung_tage(f["ansicht"], t), bild.GELB
-            leer = "Nichts offen"
+            leer, zeichen = "Alles erledigt", "haken"
         ist_leer = not any(e for _, e in tage)
         if f["ansicht"] == "woche":
             return bild.woche(tage, t.date(), akzent), ist_leer
-        return bild.liste(tage, t.date(), akzent, leer), ist_leer
+        return self._bewegt(f["id"], (repr(tage), t.date()), lambda **p: bild.liste(tage, t.date(), akzent, leer, zeichen, **p)), ist_leer
+
+    def _bewegt(self, wer: str, stand, zeichne) -> list:
+        """Seiten mit bewegten Symbolen. Alle Phasen zu zeichnen dauert, deshalb nur bei neuem Stand."""
+        if not self.d["pixoo"].get("wetter_bewegt", True):
+            return zeichne()
+        if self.gezeichnet.get(wer, (None,))[0] != stand:
+            self.gezeichnet[wer] = (stand, bild.bewegt(lambda p: zeichne(phase=p)))
+        return self.gezeichnet[wer][1]
+
+    def _meldung(self, zeichne):
+        """Einzelnes Bild fuer eine grosse Meldung, mit Bewegung, wenn sie eingeschaltet ist."""
+        if not self.d["pixoo"].get("wetter_bewegt", True):
+            return zeichne()
+        return bild.bewegt(lambda p: [zeichne(phase=p)])[0]
 
     def medium(self, f: dict) -> dict | None:
         alle = self.d["medien"]
@@ -402,7 +413,7 @@ class Schau:
                 continue
             z = datetime.fromisoformat(e["zeit"]).replace(tzinfo=ZONE)
             if self.geprueft < z <= t and self.d["popup"]["aktiv"]:
-                self.popup_liste.append((e["id"], bild.popup(e["text"], f"{z:%H:%M} Uhr")))
+                self.popup_liste.append((e["id"], self._meldung(lambda **p: bild.popup(e["text"], f"{z:%H:%M} Uhr", **p))))
             # Wiederholungen am Folgetag auf den naechsten Termin stellen
             while e["wiederholung"] != "keine" and z.date() < t.date():
                 z = naechste(z, e["wiederholung"], e.get("tag"))
@@ -422,6 +433,8 @@ class Schau:
         art, tempo = ("bild",), 0
         if im_popup:
             neu = self.popup_bild
+            if neu.height > 64:
+                art, tempo = ("medium", "symbol"), symbole.TEMPO
         else:
             if self.popup_bild is not None:  # nach dem Popup bekommt die Folie wieder ihre volle Zeit
                 self.popup_bild = None
@@ -444,8 +457,8 @@ class Schau:
                     art = ("medium", f["ansicht"])
             elif f and f["typ"] == "bild" and (m := self.medium(f)):
                 art, tempo = ("medium", m["id"]), m["tempo"]
-            elif f and f["typ"] == "wetter" and neu.height > 64:
-                art, tempo = ("medium", "wetter"), symbole.TEMPO
+            elif f and f["typ"] not in ("bild", "divoom") and neu.height > 64:
+                art, tempo = ("medium", "symbol"), symbole.TEMPO
         if art != self.art or neu.size != self.bild.size or neu.tobytes() != self.bild.tobytes():
             self.bild, self.art, self.tempo = neu, art, tempo
             self.version += 1
@@ -514,8 +527,8 @@ class Schau:
 
     def _live_noetig(self, neu, p) -> bool:
         """Lohnt es sich, die Animation Bild fuer Bild zu zeigen, statt sie erst ganz zu laden?"""
-        # Wetter immer scharf und ohne Ladezeit, egal was fuer GIFs eingestellt ist
-        modus, n = "sofort" if self.art[1] == "wetter" else p.get("animation", "sofort"), self.bild.height // 64
+        # Symbole immer scharf und ohne Ladezeit, egal was fuer GIFs eingestellt ist
+        modus, n = "sofort" if self.art[1] == "symbol" else p.get("animation", "sofort"), self.bild.height // 64
         if n < 2 or modus == "fluessig":
             return False
         if self.live and self.live["was"] == neu and self.live["modus"] == modus:

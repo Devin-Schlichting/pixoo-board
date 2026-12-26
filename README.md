@@ -39,6 +39,7 @@ oder `docker-compose.yml`, muss man einmal von Hand `git pull` und `docker compo
 - Wetter wird alle 15 Minuten geladen, Kalender und Unwetterwarnungen alle 5 Minuten.
 - Wetter, Vorhersage, Warnungen und die Ortsliste kommen nur vom Deutschen Wetterdienst. Gemessen wird an der nächsten Station,
   die den Wert liefert. Das kann für Temperatur und Wind eine andere sein.
+- Die Symbole bewegen sich mit etwa drei Bildern pro Sekunde, mehr schafft der Pixoo nicht. Unter „Gerät“ lässt sich das ausschalten.
 - Weser: Wasserstand am Pegel Brake von PEGELONLINE (WSV), Hoch- und Niedrigwasser und Sturmfluten aus der amtlichen
   Wasserstandsvorhersage des BSH ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.de), eigene Darstellung).
   Höhen über Pegelnull. Nicht für die Navigation und nicht als einzige Warnung benutzen.
