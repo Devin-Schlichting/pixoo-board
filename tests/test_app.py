@@ -805,7 +805,7 @@ def test_beide_zusammen(tmp_path, monkeypatch):
     async def kein_netz(*a, **k):
         raise wetter.WetterFehler("kein Netz")
     monkeypatch.setattr(wetter, "laden", kein_netz); monkeypatch.setattr(wetter, "warnungen", kein_netz)
-    import app.zwei as az; monkeypatch.setattr(az, "WARTEN", .2)
+    import app.zwei as az, app.zusammen as zu; monkeypatch.setattr(az, "WARTEN", .2); monkeypatch.setattr(zu, "KLEIN", 0); monkeypatch.setattr(zu, "VORLAUF", -9)
     bunt = Image.new("RGB", (128, 64), (250, 0, 0)); bunt.paste((0, 0, 250), (64, 0, 128, 64))
     def png(b): r = io.BytesIO(); b.save(r, "PNG"); return r.getvalue()
     with TestClient(m.app) as c:
@@ -875,3 +875,16 @@ def test_leinwand_folien():
     for hoch in (False, True):
         for x in (p, {**p, "stand": None, "trend": None, "gemessen": 0}, {**p, "kurve": [], "stand": None, "trend": None, "ereignisse": []}):
             assert breit.pegel(x, "Brake", t, hoch).size == (128, 64)
+
+
+def test_divoom_startet_rechtzeitig(s, monkeypatch):
+    """Er wartet nicht auf die Bestaetigung, sondern faengt kurz vorher an. Unbekannte Groessen wartet er ab."""
+    from app import zwei as az
+    uhr = [100.0]; monkeypatch.setattr(az.time, "monotonic", lambda: uhr[0])
+    z = az.Zwei(s); z.uebernommen, z.version, z.gebaut = 7, 3, (3, 1)
+    z.sendet = (1, 100.0, 5000); uhr[0] = 109
+    assert not z.gleich_da(7, .9, 3000)                     # noch nie so ein Bild uebertragen
+    z.zeiten.extend([(5100, 2.0), (4900, 2.2), (5000, 9.0), (20000, 8.0)])
+    uhr[0] = 101.2; assert not z.gleich_da(7, .9, 3000) and z.gleich_da(7, .9, 20000)      # kleine sofort
+    uhr[0] = 101.4; assert z.gleich_da(7, .9, 3000) and not z.gleich_da(8, .9, 3000)
+    z.sendet = (1, 100.0, 20000); assert not z.gleich_da(7, .9, 3000) and z.gleich_da(7, .9, 20000)      # kleine sofort

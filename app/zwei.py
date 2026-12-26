@@ -1,5 +1,6 @@
 """Zweiter Bildschirm (iDotMatrix, 64x64). Er kann nur Bluetooth, deshalb holt ein ESP32 die Bilder hier ab."""
-import asyncio, binascii, io, time
+import asyncio, binascii, io, statistics, time
+from collections import deque
 from PIL import Image
 from .schau import Schau, jetzt
 
@@ -41,6 +42,8 @@ class Zwei(Schau):
         self.neues = asyncio.Event()
         self.kontakt, self.ble, self.esp_fehler = 0.0, False, ""
         self.uebernommen = -1 # Fassung der gemeinsamen Diashow, die gerade dran ist
+        self.sendet = None    # (Pruefsumme, seit wann, Groesse) der laufenden Uebertragung
+        self.zeiten = deque(maxlen=60)   # (Groesse, Sekunden) der letzten Uebertragungen
         self.gezeigt = None   # Pruefsumme des Bildes, das der ESP32 zuletzt bestaetigt hat
         self.wartet = None    # Bild, dessen Uebertragung noch laeuft: (Pruefsumme, seit wann)
 
@@ -62,6 +65,7 @@ class Zwei(Schau):
             # Zum Ausschalten erst ein schwarzes Bild: Selbst wenn ihn etwas weckt, bleibt er dunkel
             self.daten = SCHWARZ if aus else await asyncio.to_thread(gif, self.bild, self.tempo, ziel[1])
             self.gebaut, self.crc = ziel, binascii.crc32(self.daten)
+            self.sendet = None if aus else (self.crc, time.monotonic(), len(self.daten))
             self.wartet = (self.crc, uhr) if wechsel and not im_popup else None
         neu = {"an": pause or an, "hell": MIN_HELL if aus else max(MIN_HELL, hell), "art": "uhr" if pause else "bild", "bild": self.crc}
         if neu != self.zustand:
@@ -77,6 +81,17 @@ class Zwei(Schau):
             return True
         return self.uebernommen == fassung and bool(self.gebaut) and self.gebaut[0] == self.version and self.gezeigt == self.crc
 
+    def gleich_da(self, fassung: int, vorlauf: float, klein: int) -> bool:
+        """Kleine Bilder sind so schnell da, dass beide zugleich anfangen. Sonst: Ist das Bild voraussichtlich in hoechstens vorlauf Sekunden da? Richtet sich danach,
+        wie lange aehnlich grosse Bilder zuletzt gebraucht haben."""
+        if not self.sendet or self.uebernommen != fassung or not self.gebaut or self.gebaut[0] != self.version:
+            return False
+        _, seit, n = self.sendet
+        if n <= klein:
+            return True
+        frueher = [s for g, s in self.zeiten if abs(g - n) <= max(400, n * 0.2)][-5:]
+        return bool(frueher) and time.monotonic() - seit >= statistics.median(frueher) - vorlauf
+
     def _melden(self):
         if time.time() - self.kontakt > STILL:
             self.verbunden, self.fehler = False, "Der ESP32 meldet sich nicht. Hat er Strom und WLAN?"
@@ -88,6 +103,10 @@ class Zwei(Schau):
     async def holen(self, stand: int, bild: int, ble: bool, fehler: str) -> tuple[dict, bytes]:
         self.kontakt, self.ble, self.esp_fehler = time.time(), ble, fehler
         self.gezeigt = bild
+        if self.sendet and self.sendet[0] == bild:
+            if self.ble:
+                self.zeiten.append((self.sendet[2], time.monotonic() - self.sendet[1]))
+            self.sendet = None
         if self.wartet and self.wartet[0] == bild:
             self.bis += min(15, time.monotonic() - self.wartet[1])  # Uebertragung geht nicht von der Anzeigedauer ab
             self.wartet = None

@@ -1,9 +1,11 @@
 """Eine Diashow fuer beide Bildschirme: dasselbe auf beiden oder ein grosses Bild ueber beide."""
-import time
+import asyncio, time
 from PIL import Image
 from . import breit, pegel
 from .schau import WETTER_MAX_ALT, Schau, jetzt
 
+VORLAUF = 0.9 # so lange braucht der Divoom selbst fuer ein neues Bild, deshalb faengt er frueher an
+KLEIN = 12000 # bis zu so vielen Bytes laden beide gleichzeitig los
 GEDULD = 12   # so lange wartet der Divoom hoechstens, bis das Bild per Bluetooth beim anderen ist
 
 
@@ -77,7 +79,7 @@ class Zusammen(Schau):
     # ---------- Ablauf ----------
     async def schritt(self):
         t, uhr = jetzt(), time.monotonic()
-        if self.wartet and (self.zwei.angekommen(self.version) or uhr - self.wartet > GEDULD):
+        if self.wartet and (self.zwei.angekommen(self.version) or self.zwei.gleich_da(self.version, VORLAUF, KLEIN) or uhr - self.wartet > GEDULD):
             if self.neue_folie:
                 self.bis += uhr - self.wartet   # Uebertragung geht nicht von der Anzeigedauer ab
             self.wartet = 0.0
@@ -122,3 +124,8 @@ class Zusammen(Schau):
             await super()._runde()
         else:
             self.wartet, self.frisch, self.folie_id = 0.0, True, None
+
+    async def schleife(self):
+        while True:
+            await self._runde()
+            await asyncio.sleep(0.05 if self.wartet else 0.5)
