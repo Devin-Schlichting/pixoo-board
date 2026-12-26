@@ -42,7 +42,7 @@ class Ort(BaseModel):
 
 class Folie(BaseModel):
     id: str = ""
-    typ: Literal["wetter", "kalender", "erinnerungen", "uhr", "bild", "divoom", "warnung"]
+    typ: Literal["wetter", "kalender", "erinnerungen", "uhr", "bild", "divoom", "warnung", "pegel"]
     aktiv: bool = True
     dauer: int = Field(10, ge=3, le=3600)
     ansicht: str = Field("", max_length=300)
@@ -52,7 +52,7 @@ class Folie(BaseModel):
     ort_zeigen: bool = True
 
 
-ANSICHTEN = {"warnung": ("",), "wetter": ("jetzt", "tage"), "uhr": ("",),
+ANSICHTEN = {"pegel": ("brake",), "warnung": ("",), "wetter": ("jetzt", "tage"), "uhr": ("",),
              "kalender": ("heute", "morgen", "zwei", "woche"), "erinnerungen": ("heute", "morgen", "zwei", "woche")}
 
 
@@ -124,6 +124,9 @@ def _quellen(folien) -> dict:
         if f["typ"] == "wetter" and f["ort"]:
             w = (schau.wetter.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("daten") or {}
             erg[f["id"]] = (w.get("messung", "") if f["ansicht"] == "jetzt" else "") + w.get("quelle", "")
+        if f["typ"] == "pegel" and (p := (schau.pegel.get(f["ansicht"]) or {}).get("daten")):
+            erg[f["id"]] = (f"Lage an der Nordsee: {p['lage']}. " if p["lage"] else "") + p["text"] + \
+                " Höhen über Pegelnull. Messwert: PEGELONLINE (WSV), Vorhersage: BSH."
     return erg
 
 
@@ -135,6 +138,7 @@ def status():
             for f in d["folien"] if f["typ"] == "wetter" and f["ort"]}
     orte |= {f["id"]: (schau.warnungen.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("fehler", "")
              for f in d["folien"] if f["typ"] == "warnung" and f["ort"]}
+    orte |= {f["id"]: (schau.pegel.get(f["ansicht"]) or {}).get("fehler", "") for f in d["folien"] if f["typ"] == "pegel"}
     return {"stand": sp.stand, "bilder": schau.bild.height // 64, "tempo": schau.tempo, "ladezeit": schau.ladezeit, "version": schau.version, "folie": schau.folie_id, "seite": schau.seite, "seiten": schau.seiten,
             "popup": schau.popup_bild is not None, "pause": d["pause"],
             "nacht": in_nacht(d["pixoo"]["nacht"], jetzt()),

@@ -1,9 +1,9 @@
 "use strict";
 const $ = (s, w = document) => w.querySelector(s);
-const NAMEN = {wetter: "Wetter", kalender: "Kalender", erinnerungen: "Erinnerungen", uhr: "Uhr", warnung: "Unwetterwarnung", bild: "Bild", divoom: "Divoom"};
+const NAMEN = {wetter: "Wetter", kalender: "Kalender", erinnerungen: "Erinnerungen", uhr: "Uhr", warnung: "Unwetterwarnung", pegel: "Weser", bild: "Bild", divoom: "Divoom"};
 const GALERIE = {empfohlen: "Empfohlene Bilder", favoriten: "Meine Favoriten", abos: "Meine Abos", album: "Mein Album"};
 const TAGE = {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche"};
-const ANSICHT = {wetter: {jetzt: "Aktuell", tage: "3 Tage"}, kalender: TAGE, erinnerungen: TAGE, uhr: {}, warnung: {}};
+const ANSICHT = {wetter: {jetzt: "Aktuell", tage: "3 Tage"}, kalender: TAGE, erinnerungen: TAGE, uhr: {}, warnung: {}, pegel: {brake: "Pegel Brake"}};
 const REGEL = {taeglich: "täglich", woechentlich: "wöchentlich", monatlich: "monatlich"};
 let Z = null, S = null, version = -1, bearbeite = null, tick = 0;
 
@@ -246,7 +246,7 @@ function zeigeFolien() {
     const felder = el("div", {className: "felder", id: "felder-" + f.id, hidden: !auf},
       el("label", {}, el("input", {type: "number", min: 3, max: 3600, value: f.dauer, "aria-label": "Dauer in Sekunden", onchange: e => {
         f.dauer = Math.min(3600, Math.max(3, Math.round(+e.target.value) || 10)); speichereFolien(); }}), "Sekunden"),
-      ANSICHT[f.typ] && Object.keys(ANSICHT[f.typ]).length ? wahl(ANSICHT[f.typ], f.ansicht, v => { f.ansicht = v; speichereFolien(); }, "Ansicht") : null,
+      ANSICHT[f.typ] && Object.keys(ANSICHT[f.typ]).length > 1 ? wahl(ANSICHT[f.typ], f.ansicht, v => { f.ansicht = v; speichereFolien(); }, "Ansicht") : null,
       f.typ === "wetter" || f.typ === "warnung" ? ortFeld(f) : null,
       f.typ === "wetter" ? el("label", {}, el("input", {type: "checkbox", checked: f.ort_zeigen !== false,
         onchange: e => { f.ort_zeigen = e.target.checked; speichereFolien(); }}), "Ortsname auf dem Display") : null,

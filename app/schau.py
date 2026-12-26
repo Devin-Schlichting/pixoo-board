@@ -3,7 +3,7 @@ import asyncio, calendar, json, logging, os, time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image
-from . import bild, divoom, kalender, wetter
+from . import bild, divoom, kalender, pegel, wetter
 from .medien import Medien
 from .pixoo import Pixoo, PixooFehler, verkleinern
 
@@ -12,6 +12,7 @@ log = logging.getLogger("pixoo-board")
 ZONE = ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
 WETTER_ALLE, KALENDER_ALLE, WARNUNG_ALLE = 15 * 60, 5 * 60, 5 * 60
 WETTER_MAX_ALT = 3 * 3600
+PEGEL_ALLE = 3 * 60
 
 
 def jetzt() -> datetime:
@@ -61,6 +62,7 @@ class Schau:
         self.geprueft = jetzt()
         self.warnungen = {}   # (lat, lon) -> {liste, um, fehler, versuch}
         self.wetter = {}      # (lat, lon) -> {daten, um, fehler, versuch}
+        self.pegel = {}       # Pegel -> {daten, um, fehler, versuch}
         self.termine = {}     # Quellen-ID -> {liste, um, fehler, versuch}
         self.wecken = asyncio.Event()
         self.merkdatei = speicher.pfad.parent / "wetter.json"
@@ -75,7 +77,8 @@ class Schau:
         """Letzten Stand ablegen, damit nach einem Neustart sofort Wetter da ist."""
         fest = lambda w: {k: v.isoformat() if isinstance(v, datetime) else v for k, v in w.items()}
         daten = {"wetter": [[*o, e["um"], e["daten"]] for o, e in self.wetter.items() if e["daten"]],
-                 "warnungen": [[*o, e["um"], [fest(w) for w in e["liste"]]] for o, e in self.warnungen.items() if e["um"]]}
+                 "warnungen": [[*o, e["um"], [fest(w) for w in e["liste"]]] for o, e in self.warnungen.items() if e["um"]],
+                 "pegel": {k: [e["um"], e["daten"]] for k, e in self.pegel.items() if e["daten"]}}
         try:
             neu = self.merkdatei.with_suffix(".neu")
             neu.write_text(json.dumps(daten, ensure_ascii=False), "utf-8")
@@ -91,12 +94,13 @@ class Schau:
             wetter_ = {(a, b): {"daten": d, "um": um, "fehler": "", "versuch": 0} for a, b, um, d in daten["wetter"] if um > alt}
             zeit = lambda w: {**w, **{k: datetime.fromisoformat(w[k]) for k in ("von", "bis") if w.get(k)}}
             warn = {(a, b): {"liste": [zeit(w) for w in l], "um": um, "fehler": "", "versuch": 0} for a, b, um, l in daten["warnungen"] if um > alt}
+            stand = {k: {"daten": d, "um": um, "fehler": "", "versuch": 0} for k, (um, d) in daten.get("pegel", {}).items() if um > alt}
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as x:
             log.warning("Alter Wetterstand nicht lesbar: %r", x)
             return
-        self.wetter, self.warnungen = wetter_, warn
+        self.wetter, self.warnungen, self.pegel = wetter_, warn, stand
 
     async def _wetter_holen(self):
         orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self.d["folien"] if f["typ"] == "wetter" and f["ort"]}
@@ -112,6 +116,21 @@ class Schau:
                 e["daten"], e["um"], e["fehler"] = await wetter.laden(*ort, ZONE), time.time(), ""
                 self._wetter_merken()
             except wetter.WetterFehler as x:
+                e["fehler"] = str(x)
+
+    async def _pegel_holen(self):
+        gebraucht = {f["ansicht"] for f in self.d["folien"] if f["typ"] == "pegel"}
+        for alt in set(self.pegel) - gebraucht:
+            del self.pegel[alt]
+        for k in gebraucht:
+            e = self.pegel.setdefault(k, {"daten": None, "um": 0, "fehler": "", "versuch": 0})
+            if time.time() - e["versuch"] < PEGEL_ALLE:
+                continue
+            e["versuch"] = time.time()
+            try:
+                e["daten"], e["um"], e["fehler"] = await pegel.laden(k, e["daten"]), time.time(), ""
+                self._wetter_merken()
+            except pegel.PegelFehler as x:
                 e["fehler"] = str(x)
 
     async def _warnungen_holen(self):
@@ -151,6 +170,14 @@ class Schau:
                 neu.add(k)
                 if k not in gezeigt:
                     self.popup_liste.append(("warnung", bild.warnungen([w], "", jetzt())[0]))
+        for name, e in self.pegel.items():
+            if e["fehler"] or not e["daten"]:
+                neu |= {k for k in gezeigt if k.startswith(f"pegel {name} ")}
+            elif ab <= 2 and any(f["typ"] == "pegel" and f["aktiv"] for f in self.d["folien"]) and (w := pegel.flut(e["daten"], time.time())):
+                k = f"pegel {name} {w['stufe']}"
+                neu.add(k)
+                if k not in gezeigt:
+                    self.popup_liste.append(("warnung", bild.sturmflut(w, pegel.PEGEL[name]["name"], jetzt())))
         if neu != gezeigt:
             self.d["warn_gezeigt"] = sorted(neu)
             self.sp.sichern()
@@ -190,7 +217,7 @@ class Schau:
 
     async def daten_schleife(self):
         while True:
-            for holen in (self._wetter_holen, self._warnungen_holen, self._termine_holen, self._vorschau_holen):
+            for holen in (self._wetter_holen, self._pegel_holen, self._warnungen_holen, self._termine_holen, self._vorschau_holen):
                 try:
                     await holen()
                 except Exception:
@@ -279,6 +306,11 @@ class Schau:
             if e and e["daten"] and time.time() - e["um"] < WETTER_MAX_ALT:
                 return bild.wetter(e["daten"], f["ort"]["name"] if f.get("ort_zeigen", True) else "", f["ansicht"], t.date()), False
             return bild.hinweis("Wetter", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
+        if f["typ"] == "pegel":
+            e = self.pegel.get(f["ansicht"])
+            if e and e["daten"] and time.time() - e["um"] < WETTER_MAX_ALT:
+                return bild.pegel(e["daten"], pegel.PEGEL[f["ansicht"]]["name"], t), False
+            return bild.hinweis("Weser", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
         if f["typ"] == "kalender":
             if not self.d["kalender"]:
                 return bild.hinweis("Kalender", "Noch nicht verbunden"), True
@@ -306,6 +338,9 @@ class Schau:
         """Noch keine Daten, aber auch kein Fehler: Die Folie wartet, bis sie etwas zu zeigen hat."""
         if f["typ"] == "wetter" and f["ort"]:
             e = self.wetter.get((f["ort"]["lat"], f["ort"]["lon"]))
+            return not e or not e["fehler"] and (not e["daten"] or time.time() - e["um"] >= WETTER_MAX_ALT)
+        if f["typ"] == "pegel":
+            e = self.pegel.get(f["ansicht"])
             return not e or not e["fehler"] and (not e["daten"] or time.time() - e["um"] >= WETTER_MAX_ALT)
         if f["typ"] == "kalender" and self.d["kalender"]:
             stand = [self.termine.get(k["id"]) for k in self.d["kalender"]]

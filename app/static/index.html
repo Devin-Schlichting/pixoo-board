@@ -44,7 +44,7 @@
       <ol id="folien"></ol>
       <div class="reihe neu">
         <span>Folie hinzufügen</span>
-        <button data-neu="wetter">Wetter</button><button data-neu="warnung">Unwetterwarnung</button><button data-neu="kalender">Kalender</button>
+        <button data-neu="wetter">Wetter</button><button data-neu="warnung">Unwetterwarnung</button><button data-neu="pegel">Weser</button><button data-neu="kalender">Kalender</button>
         <button data-neu="erinnerungen">Erinnerungen</button><button data-neu="uhr">Uhr</button><button id="b-zubild">Bild oder GIF</button>
       </div>
     </section>
@@ -146,7 +146,7 @@
       </form>
       <div class="kasten">
         <h2>Unwetterwarnungen</h2>
-        <p class="breit">Gilt, wenn eine Unwetter-Folie in der Diashow ist. Das Board fragt alle 5 Minuten beim Wetterdienst nach. Verlass dich nicht allein darauf, zum Beispiel wenn das Board oder das Internet aus ist.</p>
+        <p class="breit">Gilt, wenn eine Unwetter-Folie in der Diashow ist. Das Board fragt alle 5 Minuten beim Wetterdienst nach. Mit der Weser-Folie zählt auch eine angekündigte Sturmflut in Brake dazu, außer bei „Nie“. Verlass dich nicht allein darauf, zum Beispiel wenn das Board oder das Internet aus ist.</p>
         <label class="breit">Neue Warnung groß anzeigen <select id="warn"><option value="schwer">Nur bei Unwetter (rot und violett)</option><option value="alle">Bei jeder Warnung</option><option value="aus">Nie</option></select></label>
       </div>
       <div class="kasten">
@@ -167,7 +167,9 @@
         <div class="reihe breit"><button class="haupt" id="up-los" hidden></button>
         <button id="up-suche">Nach Updates suchen</button></div>
       </div>
-      <p class="quellen">Wetter, Vorhersage und Warnungen: Datenbasis Deutscher Wetterdienst, eigene Bearbeitung.</p>
+      <p class="quellen">Wetter, Vorhersage und Warnungen: Datenbasis Deutscher Wetterdienst, eigene Bearbeitung.
+        Weser: Vorhersage vom <a href="https://wasserstand.bsh.de/brake" target="_blank" rel="noreferrer">BSH</a> unter
+        <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noreferrer">CC BY 4.0</a>, eigene Darstellung, Messwerte von PEGELONLINE (WSV).</p>
     </section>
   </main>
 </div>

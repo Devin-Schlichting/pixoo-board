@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
+from . import pegel as pg
 
 B = 64
 _ttf = Path(__file__).parent / "fonts" / "Tiny5.ttf"
@@ -23,6 +24,7 @@ ZIFFERN = {
     "6": "01110 10000 10000 11110 10001 10001 01110", "7": "11111 00001 00010 00100 01000 01000 01000",
     "8": "01110 10001 10001 01110 10001 10001 01110", "9": "01110 10001 10001 01111 00001 00001 01110",
     "-": "000 000 000 111 000 000 000", ":": "0 0 1 0 1 0 0", "°": "111 101 111 000 000 000 000",
+    ",": "0 0 0 0 0 1 1",
     "%": "11001 11001 00010 00100 01000 10011 10011",
 }
 
@@ -359,6 +361,84 @@ def warnungen(liste: list[dict], ort: str, jetzt: datetime) -> list[Image.Image]
             f.text(32, 53, "bis " + _uhrzeit(w["bis"], jetzt), farbe, mitte=True)
         seiten.append(f.bild)
     return seiten
+
+
+FLUTFARBE = {"Erhöhter Wasserstand": GELB, "Sturmflut": ROT, "Schwere Sturmflut": ROT, "Sehr schwere Sturmflut": (200, 60, 230)}
+
+
+def _meter(cm: float, stellen: int = 2) -> str:
+    return f"{math.floor(cm / 10 ** (2 - stellen) + 0.5) / 10 ** stellen:.{stellen}f}".replace(".", ",")
+
+
+def _pfeil(d, x, y, richtung, farbe):
+    if richtung:
+        o, u = (y, y + 4) if richtung > 0 else (y + 4, y)
+        d.polygon(((x, u), (x + 8, u), (x + 4, o)), farbe)
+    else:
+        d.rectangle((x, y + 1, x + 8, y + 3), farbe)
+
+
+def pegel(daten: dict, name: str, jetzt: datetime) -> list[Image.Image]:
+    f, t = Flaeche(), jetzt.timestamp()
+    warn = pg.flut(daten, t)
+    if warn:
+        farbe = FLUTFARBE[warn["stufe"]]
+        f.d.rectangle((0, 0, 63, 10), farbe)
+        f.text(32, 3, "Sturmflut", WEISS, mitte=True)
+    else:
+        f.text(32, 3, kuerzen(sauber("Weser " + name), 60), GRAU, mitte=True)
+    # Stand jetzt, ohne Messwert der Wert aus der Vorhersage in Grau
+    stand, trend = daten["stand"], daten["trend"]
+    if stand is not None and t - daten["gemessen"] > 1800:
+        stand = trend = None
+    farbe = WEISS
+    if stand is None:
+        stand, farbe = pg.hoehe_um(daten["kurve"], t), GRAU
+    if trend is None:
+        a, b = pg.hoehe_um(daten["kurve"], t - 600), pg.hoehe_um(daten["kurve"], t + 600)
+        trend = None if a is None or b is None else (b > a + 2) - (b < a - 2)
+    if stand is not None:
+        z = _meter(stand, 2 if stand < 1000 else 1)
+        x = f.gross(3, 14, z, farbe)
+        f.text(x, 23, "m", GRAU)
+        if trend is not None:
+            _pfeil(f.d, 53, 18, trend, TUERKIS if trend > 0 else BLAU if trend < 0 else GRAU)
+    # Kurve: 4 Stunden zurueck, 14 voraus
+    von, bis = t - 4 * 3600, t + 14 * 3600
+    punkte = [pg.hoehe_um(daten["kurve"], von + (bis - von) * i / 63) for i in range(64)]
+    da = [p for p in punkte if p is not None]
+    if da:
+        tief, hoch = min(da), max(da)
+        nr = round((t - von) / (bis - von) * 63)
+        for i, p in enumerate(punkte):
+            if p is None:
+                continue
+            y = 44 - round((p - tief) / max(1, hoch - tief) * 12)
+            f.d.line((i, y, i, 45), (16, 52, 92) if i > nr else (24, 84, 150))
+            f.d.point((i, y), BLAU if i > nr else (150, 210, 255))
+        f.d.line((nr, 31, nr, 45), WEISS)
+    # Die naechsten beiden Wendepunkte
+    for y, e in zip((49, 57), [e for e in daten["ereignisse"] if e["zeit"] > t]):
+        farbe = FLUTFARBE.get(e["stufe"], TUERKIS if e["art"] == "HW" else BLAU)
+        f.text(1, y, e["art"], farbe)
+        f.text(16, y, f"{datetime.fromtimestamp(e['zeit'], jetzt.tzinfo):%H:%M}", WEISS)
+        f.text(63, y, _meter(e["hoehe"], 1) + "m", farbe if e["stufe"] else GRAU, rechts=True)
+    return [f.bild]
+
+
+def sturmflut(e: dict, name: str, jetzt: datetime) -> Image.Image:
+    f, farbe = Flaeche(), FLUTFARBE[e["stufe"]]
+    f.d.rectangle((0, 0, 63, 63), None, farbe)
+    f.d.rectangle((0, 0, 63, 12), farbe)
+    f.text(32, 4, "Sturmflut", WEISS, mitte=True)
+    if e["stufe"] != "Sturmflut":
+        f.text(32, 16, e["stufe"].rsplit(" ", 1)[0], farbe, mitte=True)
+    z = _meter(e["hoehe"], 1)
+    x = 32 - (gross_breite(z) + 8) // 2
+    f.text(f.gross(x, 25, z), 34, "m", GRAU)
+    f.text(32, 44, sauber("Weser " + name), GRAU, mitte=True)
+    f.text(32, 53, _uhrzeit(datetime.fromtimestamp(e["zeit"], jetzt.tzinfo), jetzt), farbe, mitte=True)
+    return f.bild
 
 
 def divoom(name: str) -> list[Image.Image]:

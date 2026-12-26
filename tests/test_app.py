@@ -486,3 +486,64 @@ def test_wetter_uebersteht_neustart(tmp_path, monkeypatch):
     assert 0 in neu._aktive()                       # Fehler werden gezeigt, nicht verschwiegen
     (tmp_path / "wetter.json").write_text("kaputt")
     assert sm.Schau(Speicher(str(tmp_path))).wetter == {}
+
+
+def _bsh(hw=789, um=None):
+    um = um or datetime(2026, 12, 26, 19, 30, tzinfo=Z)
+    ev = [(3, "NW", {"forecast_value": 327}), (8, "HW", {"forecast_value": hw, "mos_forecast_r0_value": 1}), (15, "NW", {"mos_forecast_r0_value": 336}), (21, "HW", {"tidal_prediction_value": "721"})]
+    kurve = [{"timestamp": str(um + timedelta(minutes=10 * i)), "tidal_prediction": "500", ("measurement" if i < 0 else "automated_curve_forecast"): str(470 - 2 * i)} for i in range(-30, 100)]
+    return {"type": "Feature", "properties": {"mean_high_water": 714.0, "mean_low_water": 317.0, "official_warning_level_region": "Wasserstandsvorhersage",
+            "forecast_text": {"de": "Hochwasser <b>0 bis 2 dm </b><b>höher</b>."}, "curve": kurve,
+            "high_water_low_water": [{"event_timestamp": str(um + timedelta(hours=h)), "event": a, "tidal_prediction_value": "700", **w} for h, a, w in ev]}}
+
+
+def test_pegel(monkeypatch):
+    import httpx
+    from app import pegel
+    t = datetime(2026, 12, 26, 19, 30, tzinfo=Z).timestamp()
+    d = pegel.bsh_auswerten(_bsh())
+    assert [(e["art"], e["hoehe"]) for e in d["ereignisse"]] == [("NW", 327), ("HW", 789), ("NW", 336), ("HW", 721)]
+    assert d["text"] == "Hochwasser 0 bis 2 dm höher." and d["lage"] == "" and not pegel.flut(d, t)
+    assert [pegel.einstufen(x) for x in (75, 76, 151, 251, 351)] == ["", "Erhöhter Wasserstand", "Sturmflut", "Schwere Sturmflut", "Sehr schwere Sturmflut"]
+    assert pegel.flut(pegel.bsh_auswerten(_bsh(980)), t)["stufe"] == "Schwere Sturmflut"
+    werte = [{"timestamp": datetime.fromtimestamp(t - 60 * i, Z).isoformat(), "value": 470.0 + i} for i in range(60)]
+    assert pegel.wsv_auswerten(werte, t) == {"stand": 470.0, "gemessen": t, "trend": -1}
+    with pytest.raises(ValueError):
+        pegel.wsv_auswerten(werte, t + 3600)
+    monkeypatch.setattr(pegel.time, "time", lambda: t)
+    weg, n = set(), []
+    def antwort(r):
+        n.append(r.url.host)
+        if r.url.host in weg: return httpx.Response(503)
+        return httpx.Response(200, json=_bsh() if "bsh" in r.url.host else werte)
+    echt = httpx.AsyncClient
+    monkeypatch.setattr(pegel.httpx, "AsyncClient", lambda **k: echt(transport=httpx.MockTransport(antwort)))
+    a = asyncio.run(pegel.laden("brake", None))
+    assert (a["stand"], a["trend"], len(n)) == (470.0, -1, 2)
+    asyncio.run(pegel.laden("brake", a)); assert len(n) == 3          # Vorhersage nur alle 15 Minuten
+    weg.add("www.pegelonline.wsv.de")
+    b = asyncio.run(pegel.laden("brake", a)); assert b["stand"] is None
+    weg.add("gdi.bsh.de")
+    with pytest.raises(pegel.PegelFehler): asyncio.run(pegel.laden("brake", None))
+    j = datetime.fromtimestamp(t, Z)
+    for x in (a, b, {**a, "stand": 1012.0}, {**a, **pegel.bsh_auswerten(_bsh(1100))}):
+        assert bild.pegel(x, "Brake", j)[0].size == (64, 64)
+
+
+def test_sturmflut_meldung(tmp_path, monkeypatch):
+    from app import pegel
+    s = sm.Schau(Speicher(str(tmp_path)))
+    s.d["folien"] = [{"id": "p", "typ": "pegel", "aktiv": True, "dauer": 10, "ansicht": "brake", "ort": None, "leer_ueberspringen": False}]
+    assert s._aktive() == []
+    hw = [900]
+    async def laden(k, alt): return {**pegel.bsh_auswerten(_bsh(hw[0], sm.jetzt())), "vorhersage_um": sm.time.time(), "stand": 470.0, "gemessen": sm.time.time(), "trend": 1}
+    monkeypatch.setattr(pegel, "laden", laden)
+    for _ in range(2):      # nur einmal melden
+        asyncio.run(s._pegel_holen()); asyncio.run(s._warnungen_holen())
+    assert len(s.popup_liste) == 1 and s._aktive() == [0]
+    neu = sm.Schau(Speicher(str(tmp_path)))     # auch nach einem Neustart nicht noch mal
+    assert neu.pegel["brake"]["daten"]["stand"] == 470.0
+    neu.d["folien"] = s.d["folien"]
+    neu._warnung_melden(); assert not neu.popup_liste
+    neu.pegel["brake"]["fehler"] = "weg"; neu._warnung_melden(); assert neu.d["warn_gezeigt"]
+    s.d["warnung"]["popup"] = "aus"; s._warnung_melden(); assert len(s.popup_liste) == 1

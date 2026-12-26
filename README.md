@@ -1,6 +1,6 @@
 # Pixoo-Board
 
-Web-App für den Divoom Pixoo 64: Wetter (DWD), Apple Kalender, Erinnerungen, Uhr, eigene Bilder und GIFs als Diashow.
+Web-App für den Divoom Pixoo 64: Wetter (DWD), Gezeiten der Weser, Apple Kalender, Erinnerungen, Uhr, eigene Bilder und GIFs als Diashow.
 
 ## Installieren
 
@@ -39,6 +39,9 @@ oder `docker-compose.yml`, muss man einmal von Hand `git pull` und `docker compo
 - Wetter wird alle 15 Minuten geladen, Kalender und Unwetterwarnungen alle 5 Minuten.
 - Wetter, Vorhersage, Warnungen und die Ortsliste kommen nur vom Deutschen Wetterdienst. Gemessen wird an der nächsten Station,
   die den Wert liefert. Das kann für Temperatur und Wind eine andere sein.
+- Weser: Wasserstand am Pegel Brake von PEGELONLINE (WSV), Hoch- und Niedrigwasser und Sturmfluten aus der amtlichen
+  Wasserstandsvorhersage des BSH ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.de), eigene Darstellung).
+  Höhen über Pegelnull. Nicht für die Navigation und nicht als einzige Warnung benutzen.
 - Die Erinnerungen-App von Apple lässt sich nicht verbinden. Erinnerungen legst du hier in der App an.
 - „Diashow anhalten“ gibt den Pixoo wieder für die Divoom-App frei. Solange kommen auch keine Erinnerungen.
 - Die Datei `.env` mit `ADRESSE=0.0.0.0` gibt die Seite fürs Heimnetz frei (Handy). Ohne sie geht es nur an diesem PC.
