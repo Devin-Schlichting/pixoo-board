@@ -118,8 +118,6 @@ nav button:focus-visible{outline-offset:-3px;box-shadow:none}
 .liste button:not(.weg){border-color:transparent;background:none;color:var(--blau)}
 .liste button:hover:not(.weg){background:var(--blau-hell)}
 #er-liste{background:var(--flaeche);border-radius:14px;padding:4px 12px 4px 24px;margin-bottom:18px}
-.schritte{list-style:decimal;padding-left:22px;color:var(--leise);display:grid;gap:10px}
-.schritte textarea{display:block;width:100%;margin:8px 0;font:13px/1.4 ui-monospace,Consolas,monospace;color:var(--tinte);border:1px solid var(--rand);border-radius:8px;padding:10px;resize:vertical;background:var(--grund)}
 .punkt{display:inline-block;width:14px;height:14px;border-radius:4px;flex:none}
 .fehler{color:var(--rot);margin:0;grid-column:1/-1}
 .leer,.quellen{color:var(--leise)}

@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-from . import bestellung, divoom, kalender, pixoo, symbole, update, wetter
+from . import divoom, kalender, pixoo, symbole, update, wetter
 from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
 from .schau import Schau, in_nacht, jetzt, naechste
@@ -42,7 +42,7 @@ class Ort(BaseModel):
 
 class Folie(BaseModel):
     id: str = ""
-    typ: Literal["wetter", "kalender", "erinnerungen", "uhr", "bild", "divoom", "warnung", "pegel", "bestellung"]
+    typ: Literal["wetter", "kalender", "erinnerungen", "uhr", "bild", "divoom", "warnung", "pegel"]
     aktiv: bool = True
     dauer: int = Field(10, ge=3, le=3600)
     ansicht: str = Field("", max_length=300)
@@ -52,7 +52,7 @@ class Folie(BaseModel):
     ort_zeigen: bool = True
 
 
-ANSICHTEN = {"bestellung": ("",), "pegel": ("brake",), "warnung": ("",), "wetter": ("jetzt", "tage"), "uhr": ("",),
+ANSICHTEN = {"pegel": ("brake",), "warnung": ("",), "wetter": ("jetzt", "tage"), "uhr": ("",),
              "kalender": ("heute", "morgen", "zwei", "woche"), "erinnerungen": ("heute", "morgen", "zwei", "woche")}
 
 
@@ -140,8 +140,6 @@ def status():
     orte |= {f["id"]: (schau.warnungen.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("fehler", "")
              for f in d["folien"] if f["typ"] == "warnung" and f["ort"]}
     orte |= {f["id"]: (schau.pegel.get(f["ansicht"]) or {}).get("fehler", "") for f in d["folien"] if f["typ"] == "pegel"}
-    orte |= {f["id"]: schau.bestellung["fehler"] or ("" if d["bestellung"] else "Noch nicht verbunden. Das geht unter „Gerät“.")
-             for f in d["folien"] if f["typ"] == "bestellung"}
     return {"stand": sp.stand, "bilder": schau.bild.height // 64, "tempo": schau.tempo, "ladezeit": schau.ladezeit, "version": schau.version, "folie": schau.folie_id, "seite": schau.seite, "seiten": schau.seiten,
             "popup": schau.popup_bild is not None, "pause": d["pause"],
             "nacht": in_nacht(d["pixoo"]["nacht"], jetzt()),
@@ -451,35 +449,6 @@ async def kalender_link(l: Link):
     sp.daten["kalender"].append(q)
     sp.sichern()
     schau.neu_laden(kalender_=True)
-    return sp.oeffentlich()
-
-
-class BestellLink(BaseModel):
-    link: str = Field(max_length=400)
-
-
-@app.put("/api/bestellung")
-async def bestellung_verbinden(b: BestellLink):
-    link = b.link.strip()
-    try:
-        daten = await bestellung.laden(link)
-    except bestellung.BestellFehler as e:
-        raise HTTPException(502, str(e)) from e
-    sp.daten["bestellung"] = link
-    if not any(f["typ"] == "bestellung" for f in sp.daten["folien"]):
-        sp.daten["folien"].append(Folie(id=neue_id(), typ="bestellung", leer_ueberspringen=True).model_dump())
-    schau.bestellung.update(daten=daten, fehler="", versuch=0)
-    sp.sichern()
-    schau.neu_laden()
-    return sp.oeffentlich()
-
-
-@app.delete("/api/bestellung")
-def bestellung_trennen():
-    sp.daten["bestellung"] = None
-    sp.daten["folien"] = [f for f in sp.daten["folien"] if f["typ"] != "bestellung"]
-    sp.sichern()
-    schau.neu_laden()
     return sp.oeffentlich()
 
 

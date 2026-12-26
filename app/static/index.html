@@ -161,24 +161,6 @@
         <label>Von <input type="time" id="nacht-von"></label>
         <label>Bis <input type="time" id="nacht-bis"></label>
       </div>
-      <form id="f-best" class="kasten">
-        <h2>Lieferando-Bestellung</h2>
-        <p class="breit">Zeigt nach einer Bestellung 90 Minuten lang Restaurant und Uhrzeit. Dafür liest ein kleines Skript in deinem Google-Konto die Bestellmail. Das Board bekommt nur Restaurant und Uhrzeit, kein Passwort.</p>
-        <ol class="breit schritte">
-          <li>Öffne <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com</a>, lösche den Text dort und füge dieses Skript ein:
-            <textarea id="best-skript" readonly rows="5" aria-label="Skript für Google"></textarea>
-            <button type="button" id="best-kopie">Skript kopieren</button></li>
-          <li>Speichern, dann oben rechts „Bereitstellen“, „Neue Bereitstellung“. Als Typ „Web-App“ wählen, bei „Zugriff“ „Jeder“.</li>
-          <li>Zugriff auf Gmail erlauben und den Link der Web-App hier einfügen.</li>
-        </ol>
-        <label class="breit">Link der Web-App <input name="link" required autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec"></label>
-        <button class="haupt">Verbinden</button>
-      </form>
-      <div id="best-da" class="kasten" hidden>
-        <h2>Lieferando-Bestellung</h2>
-        <p class="breit">Verbunden. Nach einer Bestellung erscheint die Folie von selbst und verschwindet nach 90 Minuten.</p>
-        <button id="best-weg" class="weg">Trennen</button>
-      </div>
       <div class="kasten" id="up">
         <h2>Updates</h2>
         <p class="breit" id="up-text"></p>

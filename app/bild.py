@@ -418,21 +418,6 @@ def sturmflut(e: dict, name: str, jetzt: datetime, phase: int = symbole.STAND) -
     return f.bild
 
 
-def bestellung(b: dict | None, jetzt: datetime, phase: int = symbole.STAND) -> list[Image.Image]:
-    f = Flaeche()
-    f.d.rectangle((0, 0, 63, 10), zeichen.LIEFER)
-    f.text(32, 3, "Bestellung", (0, 0, 0), mitte=True)
-    if not b:
-        for i, z in enumerate(umbrechen("Gerade nichts bestellt", 60, 2)):
-            f.text(32, 32 + i * 9, z, GRAU, mitte=True)
-        return [f.bild]
-    zeichen.roller(f.d, phase)
-    f.text(32, 35, kuerzen(sauber(b["restaurant"]) or "Lieferando", 62), WEISS, mitte=True)
-    f.text(32, 45, f"{datetime.fromtimestamp(b['zeit'], jetzt.tzinfo):%H:%M} Uhr", zeichen.LIEFER, mitte=True)
-    f.text(32, 54, f"seit {max(0, int(jetzt.timestamp() - b['zeit']) // 60)} Min.", GRAU, mitte=True)
-    return [f.bild]
-
-
 def divoom(name: str) -> list[Image.Image]:
     """Platzhalter fuer die Vorschau; das echte Bild holt sich der Pixoo selbst."""
     f = Flaeche()

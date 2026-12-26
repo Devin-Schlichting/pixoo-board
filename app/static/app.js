@@ -1,9 +1,9 @@
 "use strict";
 const $ = (s, w = document) => w.querySelector(s);
-const NAMEN = {wetter: "Wetter", kalender: "Kalender", erinnerungen: "Erinnerungen", uhr: "Uhr", warnung: "Unwetterwarnung", pegel: "Weser", bestellung: "Bestellung", bild: "Bild", divoom: "Divoom"};
+const NAMEN = {wetter: "Wetter", kalender: "Kalender", erinnerungen: "Erinnerungen", uhr: "Uhr", warnung: "Unwetterwarnung", pegel: "Weser", bild: "Bild", divoom: "Divoom"};
 const GALERIE = {empfohlen: "Empfohlene Bilder", favoriten: "Meine Favoriten", abos: "Meine Abos", album: "Mein Album"};
 const TAGE = {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche"};
-const ANSICHT = {wetter: {jetzt: "Aktuell", tage: "3 Tage"}, kalender: TAGE, erinnerungen: TAGE, uhr: {}, warnung: {}, pegel: {brake: "Pegel Brake"}, bestellung: {}};
+const ANSICHT = {wetter: {jetzt: "Aktuell", tage: "3 Tage"}, kalender: TAGE, erinnerungen: TAGE, uhr: {}, warnung: {}, pegel: {brake: "Pegel Brake"}};
 const REGEL = {taeglich: "täglich", woechentlich: "wöchentlich", monatlich: "monatlich"};
 let Z = null, S = null, version = -1, bearbeite = null, tick = 0;
 
@@ -451,21 +451,9 @@ $("#b-test").onclick = versuche(async () => { Z = await api("POST", "testeintrae
 
 // ---------- Geraet ----------
 const geraet = async w => { Z = await api("PUT", "geraet", {...Z.pixoo, ...w}); zeigeGeraet(); };
-function zeigeBestellung() { $("#f-best").hidden = Z.bestellung; $("#best-da").hidden = !Z.bestellung; }
-fetch("lieferando-skript.txt").then(r => r.text()).then(t => { $("#best-skript").value = t; });
-$("#best-kopie").onclick = () => {   // die Zwischenablage-Schnittstelle gibt es nur mit HTTPS
-  const t = $("#best-skript"); t.focus(); t.select();
-  melde(document.execCommand("copy") ? "Skript kopiert" : "Kopieren ging nicht. Markiere den Text und kopiere ihn von Hand.");
-};
-$("#f-best").onsubmit = e => {
-  e.preventDefault(); const f = e.target;
-  mitKnopf($("button.haupt", f), "Prüfe", async () => { Z = await api("PUT", "bestellung", {link: f.link.value}); f.reset(); zeigeBestellung(); zeigeFolien(); melde("Verbunden. Die Folie „Bestellung“ ist in der Diashow."); });
-};
-$("#best-weg").onclick = versuche(async () => { Z = await api("DELETE", "bestellung"); zeigeBestellung(); zeigeFolien(); });
 function hellZeigen(w) { $("#hell-wert").textContent = w + " %"; $("#hell").style.setProperty("--anteil", w + "%"); }
 function zeigeGeraet() {
   const p = Z.pixoo;
-  zeigeBestellung();
   $("#f-geraet").ip.value = p.ip; $("#hell").value = p.helligkeit; hellZeigen(p.helligkeit);
   $("#warn").value = Z.warnung.popup;
   $("#anim").value = p.animation ?? "sofort"; $("#wetter-an").checked = p.wetter_bewegt ?? true;

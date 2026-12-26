@@ -14,25 +14,6 @@ GLOCKE = ["......##......", ".....#gg#.....", "....gggggg....", "...ghggggdg..."
 GLOCKENFARBE = {"g": GELB, "h": (255, 238, 150), "d": (205, 140, 20), "#": (255, 225, 110), "k": (205, 140, 20)}
 KALENDER = ["..w......w..", "rrwrrrrrrwrr", "rrwrrrrrrwrr", "rrrrrrrrrrrr", "wwwwwwwwwwww", "wwgwgwwgwgww", "wwwwwwwwwwww",
             "wwgwgwwgwgww", "wwwwwwwwwwww", "wwgwgwwwwwww", "wwwwwwwwwwww"]
-LIEFER = (255, 128, 0)
-ROLLER = ["...........hhh......",
-          "..........hhhhh.....",
-          "..........hhvvv.....",
-          "..bbbbbb...kkk......",
-          "..bwbbwb..jjjj......",
-          "..bbwwbb..jjjjj..l..",
-          "..bbbbbb..jjjj.j.l..",
-          "..bbbbbb..jjj..jjg..",
-          ".rrrrrrrrhppp...rg..",
-          "rrrrrrrrrrppp..rrr..",
-          "rrrrrrrrrrrpprrrrr..",
-          "..rrr..rrrrrrrrr.r..",
-          ".sssss.........sssss",
-          ".ss.ss.........ss.ss",
-          ".sssss.........sssss",
-          "..sss...........sss."]
-ROLLERFARBE = {"h": (235, 70, 60), "v": (120, 190, 235), "k": (240, 200, 165), "j": (70, 120, 220), "b": LIEFER, "w": (255, 240, 220),
-               "r": (210, 55, 50), "p": (60, 65, 95), "l": (255, 230, 130), "g": (180, 185, 200), "s": (150, 158, 180)}
 WARNARTEN = (("gewitter", "thunderstorm"), ("tauwetter", "tauwetter"), ("schnee", "snow"), ("glätte", "glaette"), ("glatteis", "glaette"),
              ("frost", "frost"), ("hitze", "hitze"), ("nebel", "fog"), ("regen", "heavy"), ("bö", "wind"), ("sturm", "wind"), ("orkan", "wind"), ("wind", "wind"))
 
@@ -129,16 +110,3 @@ def wellen(d, y: int, unten: int, p: int):
         a = y + round(2 * (1 + math.sin((x + p * 2) * 2 * math.pi / 18)))
         d.line((x, a, x, unten), TIEFBLAU)
         d.point((x, a), (120, 200, 255))
-
-
-def roller(d, p: int):
-    """Lieferroller, der auf der Stelle faehrt. Die Strasse zieht vorbei."""
-    p %= PHASEN
-    for j, reihe in enumerate(ROLLER):
-        _muster(d, 22, 13 + j + (p % 2 if j < 12 else 0), [reihe], ROLLERFARBE)
-    for i in range(-1, 6):
-        x = i * 14 - p * 14 // PHASEN
-        d.line((x, 30, x + 7, 30), (90, 98, 120))
-    for y, versatz in ((17, 0), (21, 5), (25, 9)):
-        x = 16 - (p * 2 + versatz) % 12
-        d.line((max(0, x), y, x + 4, y), (110, 120, 145))

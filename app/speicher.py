@@ -31,7 +31,6 @@ def standard() -> dict:
         "erinnerungen": [],
         "medien": [],
         "divoom": None,
-        "bestellung": None,
     }
 
 
@@ -44,6 +43,11 @@ class Speicher:
         if self.pfad.exists():
             # Kaputte Datei nicht still ueberschreiben: dann lieber mit Fehler stehen bleiben.
             self.daten.update(json.loads(self.pfad.read_text("utf-8")))
+            # Reste der entfernten Bestell-Folie samt geheimem Link loeschen
+            if "bestellung" in self.daten or any(f["typ"] == "bestellung" for f in self.daten["folien"]):
+                self.daten.pop("bestellung", None)
+                self.daten["folien"] = [f for f in self.daten["folien"] if f["typ"] != "bestellung"]
+                self.sichern()
         else:
             self.sichern()
 
@@ -63,7 +67,6 @@ class Speicher:
         d["stand"] = self.stand
         d.pop("warn_gezeigt", None)
         d["divoom"] = {"benutzer": d["divoom"]["benutzer"]} if d["divoom"] else None
-        d["bestellung"] = bool(d["bestellung"])  # der Link ist geheim
         for k in d["kalender"]:
             k.pop("passwort", None)
             if k["typ"] == "ics":
