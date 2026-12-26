@@ -153,6 +153,26 @@ def bewegt(seiten_je_phase) -> list[Image.Image]:
     return erg
 
 
+WINDPFEIL = (["...#...", "...#...", "...#...", "...#...", ".#.#.#.", "..###..", "...#..."],
+             [".......", ".....#.", "....#..", ".#.#...", ".##....", ".###...", "......."])
+
+
+def himmelsrichtung(grad: float) -> int:
+    """0 = Nord, 1 = Nordost ... 7 = Nordwest"""
+    return math.floor(grad / 45 + 0.5) % 8
+
+
+def windpfeil(d, x, y, woher: int, farbe):
+    """Zeigt, wohin der Wind weht. Nordwind zeigt also nach unten."""
+    m = WINDPFEIL[woher % 2]
+    for _ in range(woher // 2):
+        m = ["".join(z) for z in zip(*m[::-1])]
+    for j, z in enumerate(m):
+        for i, c in enumerate(z):
+            if c == "#":
+                d.point((x + i, y + j), farbe)
+
+
 def wetter(daten: dict, ort: str, ansicht: str, heute: date, phase: int = symbole.STAND) -> list[Image.Image]:
     ort = ort.split(" (")[0]   # ohne Ortsnamen rueckt der Inhalt nach oben
     f = Flaeche()
@@ -177,30 +197,37 @@ def wetter(daten: dict, ort: str, ansicht: str, heute: date, phase: int = symbol
     t = daten["temperatur"]
     if t is None and tage:
         t = tage[0]["max"]
-    symbole.zeichne(f.bild, 3, 16 if ort else 10, daten["icon"], phase)
+    oben = 10 if ort else 3
+    symbole.zeichne(f.bild, 3, oben, daten["icon"], phase)
     if t is not None:
         s = _grad(t)
         gr = 1 if gross_breite(s) > 40 else 2
-        f.gross(63 - gross_breite(s, gr), 17 if ort else 11, s, _temp_farbe(t), gr)
-    f.d.line((0, 39, 63, 39), DUNKEL)
+        f.gross(63 - gross_breite(s, gr), oben + 2, s, _temp_farbe(t), gr)
+    linie = 31 if ort else 26
+    f.d.line((0, linie, 63, linie), DUNKEL)
+    y1, y2, y3 = (34, 44, 55) if ort else (31, 42, 54)
     if tage:
         h = tage[0]
         # Pfeil hoch = Hoechstwert, Pfeil runter = Tiefstwert
-        f.d.polygon(((2, 48), (4, 46), (6, 48)), GRAU)
-        f.gross(10, 43, _grad(h["max"]), _temp_farbe(h["max"]), 1)
-        f.d.polygon(((2, 57), (4, 59), (6, 57)), GRAU)
-        f.gross(10, 54, _grad(h["min"]), _temp_farbe(h["min"]), 1)
+        f.d.polygon(((2, y1 + 5), (4, y1 + 3), (6, y1 + 5)), GRAU)
+        f.gross(10, y1, _grad(h["max"]), _temp_farbe(h["max"]), 1)
+        f.d.polygon(((2, y2 + 3), (4, y2 + 5), (6, y2 + 3)), GRAU)
+        f.gross(10, y2, _grad(h["min"]), _temp_farbe(h["min"]), 1)
         if h["regen"] is not None:
             z = f"{runden(h['regen'])}%"
             x = 63 - gross_breite(z, 1)
-            f.gross(x, 43, z, BLAU, 1)
-            f.d.line((x - 5, 43, x - 5, 44), BLAU)
-            f.d.rectangle((x - 6, 45, x - 4, 48), BLAU)
+            f.gross(x, y1, z, BLAU, 1)
+            f.d.line((x - 5, y1, x - 5, y1 + 1), BLAU)
+            f.d.rectangle((x - 6, y1 + 2, x - 4, y1 + 5), BLAU)
     if daten["wind"] is not None:
         z = str(runden(daten["wind"]))
         x = 63 - breite("km/h")
-        f.text(x, 56, "km/h", GRAU)
-        f.gross(x - 2 - gross_breite(z, 1), 54, z, GRAU, 1)
+        f.text(x, y3 + 2, "km/h", GRAU)
+        f.gross(x - 2 - gross_breite(z, 1), y3, z, WEISS, 1)
+        if daten.get("richtung") is not None and z != "0":
+            r = himmelsrichtung(daten["richtung"])
+            windpfeil(f.d, 1, y3, r, TUERKIS)
+            f.text(10, y3 + 2, ("N", "NO", "O", "SO", "S", "SW", "W", "NW")[r], TUERKIS)
     return [f.bild]
 
 

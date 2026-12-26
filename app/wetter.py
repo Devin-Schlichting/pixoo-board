@@ -130,14 +130,14 @@ def mosmix_lesen(roh: bytes, lat: float, lon: float) -> list[dict]:
     werte = {}
     for f in baum.iter(d + "Forecast"):
         name = f.get(d + "elementName")
-        if name in ("TTT", "FF", "N", "ww", "RR1c", "R101"):
+        if name in ("TTT", "FF", "DD", "N", "ww", "RR1c", "R101"):
             werte[name] = [None if x == "-" else float(x) for x in f.find(d + "value").text.split()]
     erg = []
     for i, t in enumerate(zeiten):
         w = {k: v[i] if i < len(v) else None for k, v in werte.items()}
         erg.append({"zeit": t, "temperature": None if w.get("TTT") is None else round(w["TTT"] - 273.15, 1),
                     "precipitation": w.get("RR1c"), "precipitation_probability": w.get("R101"),
-                    "wind": None if w.get("FF") is None else w["FF"] * 3.6,
+                    "wind": None if w.get("FF") is None else w["FF"] * 3.6, "richtung": w.get("DD"),
                     "icon": _stunden_icon(w.get("ww"), w.get("RR1c"), w.get("N"), _hell(lat, lon, t))})
     if not erg:
         raise ValueError("Vorhersage ist leer")
@@ -271,7 +271,7 @@ def messwert_lesen(roh: bytes, spalte: str, jetzt: datetime) -> float | None:
     return None
 
 
-async def _messen(c: httpx.AsyncClient, was: str, lat: float, lon: float, jetzt: datetime) -> tuple[float, dict] | None:
+async def _messen(c: httpx.AsyncClient, was: str, lat: float, lon: float, jetzt: datetime) -> tuple[float, dict, float | None] | None:
     """Messwert der naechsten Station, die gerade etwas liefert."""
     liste, datei, spalte = MESSUNG[was]
     try:
@@ -289,7 +289,11 @@ async def _messen(c: httpx.AsyncClient, was: str, lat: float, lon: float, jetzt:
         except FEHLER:
             continue
         if wert is not None:
-            return wert, s
+            try:
+                grad = messwert_lesen(r.content, "DD_10", jetzt) if was == "wind" else None
+            except FEHLER:  # ohne Richtung gilt die aus der Vorhersage
+                grad = None
+            return wert, s, grad
     return None
 
 
@@ -312,6 +316,8 @@ async def laden(lat: float, lon: float, zone) -> dict:
     nah = min(stunden, key=lambda s: abs(s["zeit"] - jetzt))
     erg["temperatur"] = temp[0] if temp else nah["temperature"]
     erg["wind"] = wind[0] * 3.6 if wind else nah["wind"]
+    # Woher der Wind kommt, in Grad
+    erg["richtung"] = wind[2] if wind and wind[2] is not None else nah["richtung"]
     erg["icon"] = nah["icon"]
     erg["quelle"] = f"Vorhersage vom DWD für {_wo(st)}" + (", wie in der WarnWetter-App." if app else ".")
     erg["messung"] = (f"Temperatur gemessen in {_wo(temp[1])}" if temp else "Temperatur aus der Vorhersage") + \

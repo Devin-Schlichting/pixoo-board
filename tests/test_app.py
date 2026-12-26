@@ -644,3 +644,18 @@ def test_nachtmodus(tmp_path, monkeypatch, request):
     assert schritt()["Channel/SetBrightness"]["Brightness"] == 10
     uhr[0] = datetime(2026, 12, 27, 7, 0, tzinfo=Z); s.d["pixoo"]["helligkeit"] = 80
     assert schritt()["Channel/SetBrightness"]["Brightness"] == 80
+
+
+def test_windrichtung():
+    from PIL import ImageDraw, Image
+    assert [bild.himmelsrichtung(g) for g in (0, 22, 23, 90, 180, 225, 315, 338, 360)] == [0, 0, 1, 2, 4, 5, 7, 0, 0]
+    # Spitze liegt da, wohin der Wind weht: Nordwind nach unten, Westwind nach rechts ...
+    ziel = [(0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0), (1, 1)]
+    for r, (zx, zy) in enumerate(ziel):
+        im = Image.new("RGB", (7, 7)); bild.windpfeil(ImageDraw.Draw(im), 0, 0, r, (255, 255, 255))
+        p = [(x - 3, y - 3) for x in range(7) for y in range(7) if im.getpixel((x, y)) != (0, 0, 0)]
+        sx, sy = sum(x for x, _ in p), sum(y for _, y in p)
+        assert (sx > 0) - (sx < 0) == zx and (sy > 0) - (sy < 0) == zy, r
+    w = {"temperatur": 4, "icon": "rain", "wind": 18, "tage": []}
+    ohne = bild.wetter(w, "", "jetzt", date(2026, 12, 26))[0]                  # alter Stand ohne Richtung
+    assert bild.wetter(w | {"richtung": 315}, "", "jetzt", date(2026, 12, 26))[0].tobytes() != ohne.tobytes()
