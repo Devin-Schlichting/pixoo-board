@@ -50,8 +50,8 @@ class Zwei(Schau):
     def da(self) -> bool:
         return bool(self.sp.daten["zwei"])
 
-    async def _ausgeben(self, t, uhr, im_popup):
-        an, hell = self._licht(t, im_popup)
+    async def _ausgeben(self, t, uhr):
+        an, hell = self._licht(t)
         pause = self.d["pause"]
         aus = not an and not pause
         ziel = "aus" if aus else (self.version, abdunkeln(hell))
@@ -60,7 +60,7 @@ class Zwei(Schau):
             # Zum Ausschalten erst ein schwarzes Bild: Selbst wenn ihn etwas weckt, bleibt er dunkel
             self.daten = SCHWARZ if aus else await asyncio.to_thread(gif, self.bild, self.tempo, ziel[1])
             self.gebaut, self.crc = ziel, binascii.crc32(self.daten)
-            self.wartet = (self.crc, uhr) if wechsel and not im_popup else None
+            self.wartet = (self.crc, uhr) if wechsel else None
         neu = {"an": pause or an, "hell": MIN_HELL if aus else max(MIN_HELL, hell), "art": "uhr" if pause else "bild", "bild": self.crc}
         if neu != self.zustand:
             self.zustand = neu

@@ -7,11 +7,11 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-from . import divoom, kalender, pixoo, symbole, update, wetter
+from . import divoom, idm_galerie, kalender, pixoo, symbole, update, wetter
 from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
 from .schau import Schau, in_nacht, jetzt
-from .speicher import Speicher, neue_id, nur_pixoo, warnwahl
+from .speicher import Speicher, neue_id, nur_pixoo
 from .zwei import Zwei
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -153,7 +153,7 @@ def status():
              for f in d["folien"] if f["typ"] == "warnung" and f["ort"]}
     orte |= {f["id"]: (schau.pegel.get(f["ansicht"]) or {}).get("fehler", "") for f in d["folien"] if f["typ"] == "pegel"}
     return {"stand": sp.stand, "bilder": schau.bild.height // 64, "tempo": schau.tempo, "ladezeit": schau.ladezeit, "version": schau.version, "folie": schau.folie_id, "seite": schau.seite, "seiten": schau.seiten,
-            "popup": schau.popup_bild is not None, "pause": d["pause"],
+            "pause": d["pause"],
             "nacht": d["pixoo"]["nacht"].get("art", "aus") if in_nacht(d["pixoo"]["nacht"], jetzt()) else "",
             "ip": d["pixoo"]["ip"], "schirm": nr.get(), "schirme": 2 if sp.daten["zwei"] else 1, "verbunden": schau.verbunden, "fehler": schau.fehler,
             "kalender": quellen, "wetter": orte,
@@ -184,7 +184,7 @@ def folien_setzen(folien: Annotated[list[Folie], Field(max_length=40)]):
                 continue  # das Bild wurde inzwischen geloescht
         elif f.typ == "divoom":
             a = e["ansicht"]
-            if a not in GALERIE and not (a[:6] == "datei:" and divoom.DATEI.match(a[6:])) and not re.match(r"^uhr:\d{1,7}$", a):
+            if a not in GALERIE and not (a[:6] == "datei:" and (divoom.DATEI.match(a[6:]) or idm_galerie.DATEI.match(a[6:]))) and not re.match(r"^uhr:\d{1,7}$", a):
                 raise HTTPException(422, "Unbekanntes Divoom-Bild")
             if nr.get() == 2 and nur_pixoo(e):
                 raise HTTPException(422, "Das kann nur der Divoom anzeigen")
@@ -228,20 +228,6 @@ def geraet(g: Geraet):
     D()["pixoo"] = g.model_dump()
     sp.sichern()
     S().pause_bis = 0
-    return sp.oeffentlich(nr.get())
-
-
-class Warnung(BaseModel):
-    unwetter: bool
-    leicht: bool
-    flut: bool
-
-
-@app.put("/api/warnung")
-def warnung_setzen(w: Warnung):
-    D()["warnung"] = warnwahl(**w.model_dump())
-    sp.sichern()
-    schau.neu_laden()
     return sp.oeffentlich(nr.get())
 
 
@@ -348,7 +334,8 @@ def divoom_abmelden():
 
 @app.get("/api/divoom/kategorien")
 def divoom_kategorien():
-    return [{"id": i, "name": n} for i, n in divoom.KATEGORIEN.items()]
+    return {"divoom": [{"id": i, "name": n} for i, n in divoom.KATEGORIEN.items()],
+            "idm": [{"id": "idm:" + k, "name": n} for k, (_, n) in idm_galerie.KATEGORIEN.items()]}
 
 
 @app.get("/api/divoom/galerie")
@@ -372,6 +359,19 @@ async def divoom_galerie(kategorie: int = 18, neu: bool = False, seite: Annotate
         sp.daten["divoom"] = frisch
         sp.sichern()
     return await _divoom(divoom.galerie(frisch, kategorie, neu, seite, suche))
+
+
+@app.get("/api/idm/galerie")
+async def idm_bilder(kategorie: str = "alltag", seite: Annotated[int, Field(ge=1, le=500)] = 1, suche: Annotated[str, Field(max_length=60)] = ""):
+    """iDotMatrix-Galerie. Ein Suchwort findet nur etwas, wenn es zu einer Kategorie passt."""
+    if suche.strip() and not (kategorie := idm_galerie.kategorie_zu(suche)):
+        return []
+    if kategorie not in idm_galerie.KATEGORIEN:
+        raise HTTPException(422, "Diese Kategorie gibt es nicht")
+    try:
+        return await idm_galerie.galerie(kategorie, seite)
+    except idm_galerie.IdmFehler as e:
+        raise HTTPException(502, str(e)) from e
 
 
 @app.get("/api/divoom/meine")

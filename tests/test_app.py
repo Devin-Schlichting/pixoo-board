@@ -11,10 +11,6 @@ from app.speicher import Speicher
 Z = ZoneInfo("Europe/Berlin")
 
 
-def meldung(**p):
-    w = {"ereignis": "Orkanböen", "stufe": "severe", "vorab": False, "von": None, "bis": None}
-    return bild.warnungen([w], "", datetime(2026, 12, 26, 12, tzinfo=Z), **p)[0]
-
 ICS = """BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:x
@@ -296,13 +292,12 @@ def test_warnungen(s, monkeypatch):
     s.d["folien"], s.d["ort"] = [f], f["ort"]
     def runde():
         for e in s.warnungen.values(): e["versuch"] = 0
-        asyncio.run(s._warnungen_holen()); n = len(s.popup_liste); s.popup_liste.clear(); return n
-    assert runde() == 1 and runde() == 0        # nur das Unwetter, und nur einmal
+        asyncio.run(s._warnungen_holen())
+    runde()
     assert [w["ereignis"] for w in s._gueltig((1, 2))] == ["Schweres Gewitter mit Orkanböen", "Windböen"]
     seiten, leer = s.bauen(f); assert len(seiten) == 2 and not leer
-    antwort[0] = None; runde(); antwort[0] = roh
-    assert runde() == 0                          # Stoerung loest keine doppelte Meldung aus
-    s.d["warnung"]["leicht"] = True; assert runde() == 1
+    antwort[0] = None; runde(); assert len(s.bauen(f)[0]) == 2      # bei einer Stoerung gilt der letzte Stand
+    antwort[0] = roh; runde()
     zeit[0] += timedelta(hours=13); assert s.bauen(f)[1]   # abgelaufen
     antwort[0] = []; runde(); assert s.bauen(f)[1]
     s.warnungen[(1, 2)].update(um=0, fehler="weg"); assert not s.bauen(f)[1]  # keine falsche Entwarnung
@@ -522,26 +517,6 @@ def test_pegel(monkeypatch):
         assert bild.pegel(x, "Brake", j)[0].size == (64, 64)
 
 
-def test_sturmflut_meldung(tmp_path, monkeypatch):
-    from app import pegel
-    s = sm.Schau(Speicher(str(tmp_path)))
-    s.d["folien"] = [{"id": "p", "typ": "pegel", "aktiv": True, "dauer": 10, "ansicht": "brake", "ort": None, "leer_ueberspringen": False}]
-    s.d["warnung"] |= {"unwetter": False, "flut": True}
-    assert s._aktive() == []
-    hw = [900]
-    async def laden(k, alt): return {**pegel.bsh_auswerten(_bsh(hw[0], sm.jetzt())), "vorhersage_um": sm.time.time(), "stand": 470.0, "gemessen": sm.time.time(), "trend": 1}
-    monkeypatch.setattr(pegel, "laden", laden)
-    for _ in range(2):      # nur einmal melden
-        asyncio.run(s._pegel_holen()); asyncio.run(s._warnungen_holen())
-    assert len(s.popup_liste) == 1 and s._aktive() == [0]
-    neu = sm.Schau(Speicher(str(tmp_path)))     # auch nach einem Neustart nicht noch mal
-    assert neu.pegel["brake"]["daten"]["stand"] == 470.0
-    neu.d["folien"] = s.d["folien"]
-    neu._warnung_melden(); assert not neu.popup_liste
-    neu.pegel["brake"]["fehler"] = "weg"; neu._warnung_melden(); assert neu.d["warn_gezeigt"]
-    s.d["warnung"]["flut"] = False; s._warnung_melden(); assert len(s.popup_liste) == 1
-
-
 def test_wetter_bewegt(tmp_path, request):
     from app import symbole
     from PIL import Image, ImageChops
@@ -592,10 +567,8 @@ def test_symbole_ueberall(tmp_path):
     s.warnungen[(1, 2)] = {"liste": [], "um": sm.time.time(), "fehler": "", "versuch": 0}
     asyncio.run(s.schritt())
     assert s.bild.height == 576 and s.art == ("medium", "symbol")
-    s.popup_liste.append(("x", s._meldung(lambda **p: meldung(**p)))); asyncio.run(s.schritt())
-    assert s.bild.height == 576 and s.popup_bild is not None
     s.d["pixoo"]["wetter_bewegt"] = False
-    assert s._meldung(lambda **p: meldung(**p)).height == 64 and s.bauen(s.d["folien"][0])[0][0].height == 64
+    assert s.bauen(s.d["folien"][0])[0][0].height == 64
 
 
 def test_bestellung_aufraeumen(tmp_path):
@@ -627,10 +600,6 @@ def test_nachtmodus(tmp_path, monkeypatch, request):
     s.d["pixoo"]["nacht"] |= {"art": "dunkel", "helligkeit": 1}
     b = schritt()
     assert b["Channel/OnOffScreen"]["OnOff"] == 1 and b["Channel/SetBrightness"]["Brightness"] == 1 and "Draw/SendHttpGif" in b
-    s.popup_liste.append(("x", meldung()))
-    assert schritt()["Channel/SetBrightness"]["Brightness"] == 80             # Meldung normal hell
-    s.popup_bis = 0
-    assert schritt()["Channel/SetBrightness"]["Brightness"] == 1
     s.d["pixoo"]["helligkeit"], s.d["pixoo"]["nacht"]["helligkeit"] = 10, 40  # nachts nie heller als am Tag
     assert schritt()["Channel/SetBrightness"]["Brightness"] == 10
     uhr[0] = datetime(2026, 12, 27, 7, 0, tzinfo=Z); s.d["pixoo"]["helligkeit"] = 80
@@ -710,7 +679,7 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
         assert [f["typ"] for f in z["folien"]] == ["uhr"] and len(z["schirme"]) == 2 and z["pixoo"]["ip"] == ""   # Divoom-Zufallsbilder kann er nicht
         assert schirm.befehle[0][2:4] == b"\x01\x80" and warte_auf(lambda: zeigt("uhr"))
         # Folien und Helligkeit sind unabhaengig
-        c.put("warnung", json={"unwetter": False, "leicht": False, "flut": False}, **nr)
+        assert "warnung" not in c.get("zustand").json()
         m.schau.warnungen[(53.33, 8.48)] = {"liste": [], "um": 9e12, "fehler": "", "versuch": 9e12}
         c.put("folien", json=[{"typ": "warnung", "dauer": 600}], **nr)
         c.post("weiter", **nr)
@@ -732,10 +701,6 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
         n = len(schirm.bilder); c.put("pause", json={"pause": True}, **nr)
         assert warte_auf(lambda: any(x[2:4] == b"\x06\x01" for x in schirm.befehle)) and not c.get("status").json()["pause"]
         c.put("pause", json={"pause": False}, **nr); assert warte_auf(lambda: len(schirm.bilder) > n)
-        # Meldung erscheint auf beiden
-        for s in (m.schau, m.zwei):
-            s.popup_liste.append(("x", meldung()))
-        assert warte_auf(lambda: c.get("status").json()["popup"] and c.get("status", **nr).json()["popup"])
         # Verbindung reisst ab: Bild wird danach neu geschickt
         n = len(schirm.bilder); schirm.da = False; schirm.trenne()
         assert warte_auf(lambda: "findet den Bildschirm nicht" in c.get("status", **nr).json()["fehler"])
@@ -744,7 +709,6 @@ def test_zweiter_bildschirm(tmp_path, monkeypatch):
         # Grosses GIF kommt in Teilen heil an
         im = [Image.effect_noise((64, 64), 90 + i).convert("RGB") for i in range(12)]; r = io.BytesIO(); im[0].save(r, "GIF", save_all=True, append_images=im[1:], duration=100, loop=0)
         mid = c.post("medien?name=a", content=r.getvalue(), headers={"content-type": "application/octet-stream"}).json()["medien"][0]["id"]
-        m.zwei.popup_bis = 0
         fs = c.put("folien", json=[{"typ": "bild", "ansicht": mid, "dauer": 600}], **nr).json()["folien"]; c.post(f"folien/{fs[0]['id']}/zeigen", **nr)
         assert warte_auf(lambda: len(schirm.bilder[-1]) > 20000 and zeigt("bild"))
         assert c.delete(f"medien/{mid}").status_code == 200 and c.get("zustand", **nr).json()["folien"] == []
@@ -777,7 +741,7 @@ def test_esp_nimmt_alte_fassung(tmp_path, monkeypatch):
 
 
 def test_umstellung_auf_neue_website(tmp_path):
-    """Einstellungen aus 1.6: Erinnerungsfolien fallen weg, Meldungen und Ort bleiben wie sie waren."""
+    """Einstellungen aus 1.6: Erinnerungsfolien fallen weg, der Ort bleibt wie er war."""
     import json
     ort = {"name": "Elsfleth", "lat": 53.2, "lon": 8.4, "hoehe": 3}
     f = lambda typ, **k: {"id": typ, "typ": typ, "aktiv": True, "dauer": 10, "ansicht": "", "ort": None, "leer_ueberspringen": False, **k}
@@ -787,8 +751,6 @@ def test_umstellung_auf_neue_website(tmp_path):
     (tmp_path / "einstellungen.json").write_text(json.dumps(alt))
     sp = Speicher(str(tmp_path)); d = sp.daten
     assert [x["typ"] for x in d["folien"]] == ["wetter", "pegel"] and [x["typ"] for x in d["zwei"]["folien"]] == ["warnung"]
-    w = lambda x: (x["warnung"]["unwetter"], x["warnung"]["leicht"], x["warnung"]["flut"])
-    assert w(d) == (False, False, True) and w(d["zwei"]) == (True, True, False)      # ohne Folie gab es bisher keine Meldung
     assert d["ort"] == ort and d["warnung"]["popup"] == "schwer" and d["erinnerungen"]     # 1.6 kaeme damit noch zurecht
     assert "erinnerungen" not in sp.oeffentlich() and "erinnerungen" not in sp.oeffentlich(2)
     stand = (tmp_path / "einstellungen.json").read_text(); Speicher(str(tmp_path)); assert (tmp_path / "einstellungen.json").read_text() == stand
@@ -808,3 +770,41 @@ def test_leinwand_aufraeumen(tmp_path):
     for n in ("x.png", "x.gif", "x-breit.png", "x-hoch.png"):
         (m.ordner / n).write_bytes(b"")
     assert sorted(p.name for p in Medien(tmp_path).ordner.iterdir()) == ["x.gif", "x.png"]
+
+
+def test_idm_galerie(tmp_path, monkeypatch):
+    """Nachgebauter iDotMatrix-Server: Liste, verschleiertes Bild, Anzeige auf beiden Geraeten."""
+    import base64, json, urllib.parse, httpx
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import pad, unpad
+    from app import idm_galerie as g, divoom
+    monkeypatch.setattr(g, "PAUSE", 0); g._listen.clear()
+    aes = lambda: AES.new(g.SCHLUESSEL, AES.MODE_CBC, g.IV)
+    roh = _gif(5, 120); text = ("x" * 32 + urllib.parse.quote(base64.b64encode(roh).decode()[::-1]) + "y" * 32).encode()
+    gefragt = []
+    def server(r):
+        gefragt.append(str(r.url))
+        if r.url.host == "images.heaton.com.cn":
+            return httpx.Response(200, content=text)
+        q = dict(x.split("=", 1) for x in unpad(aes().decrypt(base64.b64decode(r.content)), 16).decode().split("&"))
+        assert urllib.parse.unquote(q["category_name"]) == "节日_IDM" and q["width"] == "64" and len(r.url.params["sign"]) == 32
+        s = [{"file_id": 7, "file_path": g.BILDER + "abc123"}, {"file_id": 8, "file_path": "http://boese.example/x"}, {"file_id": 9}]
+        a = {"status": 0, "data": {"totalPage": 1, "records": s}}
+        return httpx.Response(200, content=base64.b64encode(aes().encrypt(pad(json.dumps(a).encode(), 16))))
+    echt = httpx.AsyncClient
+    monkeypatch.setattr(g.httpx, "AsyncClient", lambda **k: echt(transport=httpx.MockTransport(server), **k))
+    async def lauf():
+        l = await g.galerie("feste", 1)
+        assert l == [{"name": "Feste 7", "datei": "idm/abc123", "von": "iDotMatrix"}] and await g.galerie("feste", 2) == []
+        n = len(gefragt); await g.galerie("feste", 1); assert len(gefragt) == n        # Liste gemerkt
+        s = sm.Schau(Speicher(str(tmp_path)))
+        s.d["folien"] = [{"id": "i", "typ": "divoom", "aktiv": True, "dauer": 10, "ansicht": "datei:idm/abc123", "name": "Feste 7", "ort": None, "leer_ueberspringen": False}]
+        await s.schritt(); assert s.art == ("bild",)                                   # der Pixoo kann es nicht selbst holen
+        await s._vorschau_holen(); await s.vorschau.gif("idm/abc123"); await s.schritt()
+        assert s.art == ("medium", "datei:idm/abc123") and s.bild.height == 320 and s.tempo == 120
+        assert sum("images" in u for u in gefragt) == 1
+    asyncio.run(lauf())
+    assert [g.kategorie_zu(w) for w in ("Weihnachten", "weihn", "smiley", "Katze", "ab", "art")] == ["feste", "feste", "emojis", None, None, "kreativ"]
+    assert not g.DATEI.match("idm/../x") and not g.DATEI.match("idm/a/b") and g.auspacken(roh) == roh
+    with pytest.raises(ValueError):
+        g.auspacken(b"<html>" + b"a" * 100 + "ä".encode())

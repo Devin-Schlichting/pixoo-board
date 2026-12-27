@@ -51,8 +51,6 @@ class Schau:
         self.schirm_an = None
         self.hell = None
         self.war_pause = False
-        self.popup_bis, self.popup_bild = 0.0, None
-        self.popup_liste = []
         self.warnungen = {}   # (lat, lon) -> {liste, um, fehler, versuch}
         self.wetter = {}      # (lat, lon) -> {daten, um, fehler, versuch}
         self.pegel = {}       # Pegel -> {daten, um, fehler, versuch}
@@ -75,10 +73,6 @@ class Schau:
     def _alle_folien(self) -> list[dict]:
         """Folien aller Bildschirme, damit Daten nur einmal geladen werden."""
         return [f for s in (self, *self.weitere) if s.da for f in s.d["folien"]]
-
-    def _will(self, *arten) -> bool:
-        """Soll mindestens ein Bildschirm diese Meldungen gross zeigen?"""
-        return any(s.d["warnung"][a] for s in (self, *self.weitere) if s.da for a in arten)
 
     # ---------- Daten ----------
     def _wetter_merken(self):
@@ -128,8 +122,6 @@ class Schau:
 
     async def _pegel_holen(self):
         gebraucht = {f["ansicht"] for f in self._alle_folien() if f["typ"] == "pegel"}
-        if self._will("flut"):
-            gebraucht.add("brake")
         for alt in set(self.pegel) - gebraucht:
             del self.pegel[alt]
         for k in gebraucht:
@@ -146,8 +138,6 @@ class Schau:
     async def _warnungen_holen(self):
         orte = {(f["ort"]["lat"], f["ort"]["lon"]): f["ort"].get("hoehe") or 0
                 for f in self._alle_folien() if f["typ"] == "warnung" and f["aktiv"] and f["ort"]}
-        if (o := self.d["ort"]) and self._will("unwetter", "leicht"):
-            orte.setdefault((o["lat"], o["lon"]), o.get("hoehe") or 0)
         for alt in set(self.warnungen) - set(orte):
             del self.warnungen[alt]
         for ort, hoehe in orte.items():
@@ -161,43 +151,10 @@ class Schau:
                 self._wetter_merken()
             except wetter.WetterFehler as x:
                 e["fehler"] = str(x)
-        for s in (self, *self.weitere):
-            if s.da:
-                s._warnung_melden()
 
     def _gueltig(self, ort: tuple) -> list[dict]:
         e, t = self.warnungen.get(ort), jetzt()
         return [w for w in e["liste"] if not w["bis"] or w["bis"] > t] if e else []
-
-    def _warnung_melden(self):
-        """Neue Warnungen einmal gross zeigen. Der DWD gibt Warnungen oft neu heraus, deshalb
-        zaehlt Art und Stufe, nicht die Nummer."""
-        if any(not e["um"] or e["fehler"] for e in self.warnungen.values()):
-            return  # bei einer Stoerung nichts vergessen, sonst kommt dieselbe Warnung doppelt
-        will = self.d["warnung"]
-        gezeigt, neu = set(self.d["warn_gezeigt"]), set()
-        orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self.d["folien"] if f["typ"] == "warnung" and f["aktiv"] and f["ort"]}
-        if o := self.d["ort"]:
-            orte.add((o["lat"], o["lon"]))
-        for ort in orte & set(self.warnungen):
-            for w in self._gueltig(ort):
-                k = f"{ort[0]},{ort[1]} {w['ereignis']} {w['stufe']}"
-                if not will["unwetter" if wetter.STUFEN.index(w["stufe"]) >= 2 else "leicht"] or w["vorab"] or k in neu:
-                    continue
-                neu.add(k)
-                if k not in gezeigt:
-                    self.popup_liste.append(("warnung", self._meldung(lambda **p: bild.warnungen([w], "", jetzt(), **p)[0])))
-        for name, e in self.pegel.items():
-            if e["fehler"] or not e["daten"]:
-                neu |= {k for k in gezeigt if k.startswith(f"pegel {name} ")}
-            elif will["flut"] and (w := pegel.flut(e["daten"], time.time())):
-                k = f"pegel {name} {w['stufe']}"
-                neu.add(k)
-                if k not in gezeigt:
-                    self.popup_liste.append(("warnung", self._meldung(lambda **p: bild.sturmflut(w, pegel.PEGEL[name]["name"], jetzt(), **p))))
-        if neu != gezeigt:
-            self.d["warn_gezeigt"] = sorted(neu)
-            self.sp.sichern()
 
     async def _termine_holen(self):
         ids = {k["id"] for k in self.d["kalender"]}
@@ -334,12 +291,6 @@ class Schau:
             self.gezeichnet[wer] = (stand, bild.bewegt(lambda p: zeichne(phase=p)))
         return self.gezeichnet[wer][1]
 
-    def _meldung(self, zeichne):
-        """Einzelnes Bild fuer eine grosse Meldung, mit Bewegung, wenn sie eingeschaltet ist."""
-        if not self.d["pixoo"].get("wetter_bewegt", True):
-            return zeichne()
-        return bild.bewegt(lambda p: [zeichne(phase=p)])[0]
-
     def medium(self, f: dict) -> dict | None:
         alle = self.d["medien"]
         if f["ansicht"] == "alle":
@@ -401,52 +352,40 @@ class Schau:
     # ---------- Hauptschleife ----------
     async def schritt(self):
         t, uhr = jetzt(), time.monotonic()
-        if self.popup_bis <= uhr and self.popup_liste:
-            _, self.popup_bild = self.popup_liste.pop(0)
-            self.popup_bis = uhr + self.d["popup"]["dauer"]
-        im_popup = uhr < self.popup_bis
         art, tempo = ("bild",), 0
-        if im_popup:
-            neu = self.popup_bild
-            if neu.height > 64:
-                art, tempo = ("medium", "symbol"), symbole.TEMPO
-        else:
-            if self.popup_bild is not None:  # nach dem Popup bekommt die Folie wieder ihre volle Zeit
-                self.popup_bild = None
-                f = self._folie()
-                self.bis = uhr + (f["dauer"] if f else 0)
+        f = self._folie()
+        if uhr >= self.bis or f is None or not f["aktiv"] and uhr >= self.bis:
+            self.weiter()
             f = self._folie()
-            if uhr >= self.bis or f is None or not f["aktiv"] and uhr >= self.bis:
-                self.weiter()
-                f = self._folie()
-            seiten = self.bauen(f)[0] if f else bild.uhr(t)
-            self.seiten = len(seiten)
-            self.seite = min(self.seite, self.seiten - 1)
-            neu = seiten[self.seite]
-            if f and f["typ"] == "divoom":
-                art = ("divoom", f["ansicht"])
-                # Liegt das Bild schon hier, schickt es das Board selbst. Das ist schneller,
-                # als wenn der Pixoo es jedes Mal bei Divoom holt.
-                if f["ansicht"].startswith("datei:") and (v := self.vorschau.fertig(f["ansicht"][6:])):
-                    neu, tempo = v
-                    art = ("medium", f["ansicht"])
-            elif f and f["typ"] == "bild" and (m := self.medium(f)):
-                art, tempo = ("medium", m["id"]), m["tempo"]
-            elif f and f["typ"] not in ("bild", "divoom") and neu.height > 64:
-                art, tempo = ("medium", "symbol"), symbole.TEMPO
+        seiten = self.bauen(f)[0] if f else bild.uhr(t)
+        self.seiten = len(seiten)
+        self.seite = min(self.seite, self.seiten - 1)
+        neu = seiten[self.seite]
+        if f and f["typ"] == "divoom":
+            # Bilder aus der iDotMatrix-Galerie kann der Pixoo nicht selbst holen: bis zum Laden steht der Name da
+            art = ("bild",) if f["ansicht"].startswith("datei:idm/") else ("divoom", f["ansicht"])
+            # Liegt das Bild schon hier, schickt es das Board selbst. Das ist schneller,
+            # als wenn der Pixoo es jedes Mal bei Divoom holt.
+            if f["ansicht"].startswith("datei:") and (v := self.vorschau.fertig(f["ansicht"][6:])):
+                neu, tempo = v
+                art = ("medium", f["ansicht"])
+        elif f and f["typ"] == "bild" and (m := self.medium(f)):
+            art, tempo = ("medium", m["id"]), m["tempo"]
+        elif f and f["typ"] not in ("bild", "divoom") and neu.height > 64:
+            art, tempo = ("medium", "symbol"), symbole.TEMPO
         if art != self.art or neu.size != self.bild.size or neu.tobytes() != self.bild.tobytes():
             self.bild, self.art, self.tempo = neu, art, tempo
             self.version += 1
-        await self._ausgeben(t, uhr, im_popup)
+        await self._ausgeben(t, uhr)
 
-    def _licht(self, t, im_popup) -> tuple[bool, int]:
-        """Nachts aus oder nur dunkel. Meldungen kommen immer in normaler Helligkeit."""
+    def _licht(self, t) -> tuple[bool, int]:
+        """Nachts aus oder nur dunkel."""
         p = self.d["pixoo"]
-        nacht = not im_popup and in_nacht(p["nacht"], t)
+        nacht = in_nacht(p["nacht"], t)
         dunkel = nacht and p["nacht"].get("art") == "dunkel"
         return not nacht or dunkel, min(p["helligkeit"], p["nacht"].get("helligkeit", 1)) if dunkel else p["helligkeit"]
 
-    async def _ausgeben(self, t, uhr, im_popup):
+    async def _ausgeben(self, t, uhr):
         p = self.d["pixoo"]
         if p["ip"] != self.pixoo.ip:
             self.pixoo.setze_ip(p["ip"])
@@ -469,7 +408,7 @@ class Schau:
                     self.verbunden, self.fehler = True, ""
                 return
             self.war_pause = False
-            an, hell = self._licht(t, im_popup)
+            an, hell = self._licht(t)
             if not an:
                 self.live = None
             if an != self.schirm_an:
@@ -498,7 +437,7 @@ class Schau:
                 fertig = time.monotonic()
                 self.ladezeit = {"was": self.art[1] if len(self.art) > 1 else "", "bilder": self.bild.height // 64,
                                  "sekunden": round(fertig - uhr, 2)}
-                if wechsel and not im_popup:
+                if wechsel:
                     self.bis += fertig - uhr  # Ladezeit eines GIFs geht nicht von der Anzeigedauer ab
                 self.gesendet, self.gesendet_um = neu, fertig
             self.verbunden, self.fehler = True, ""

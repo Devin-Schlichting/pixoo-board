@@ -124,11 +124,7 @@ main{max-width:1240px;margin:0 auto;padding:34px 20px 72px}
 .wer{display:flex;justify-content:space-between;align-items:center;gap:10px}.wer b{overflow-wrap:anywhere}
 
 /* Einstellungen */
-#meldungen{display:grid;grid-template-columns:minmax(0,1fr) repeat(var(--n,1),84px);align-items:center;margin-top:12px}
-#meldungen .oben{font-weight:700;font-size:15px;text-align:center;overflow:hidden;text-overflow:ellipsis;padding-bottom:8px}
-#meldungen .was,#meldungen .an{border-top:2px solid var(--linie);padding:12px 0;align-self:stretch}
-#meldungen .was b,#meldungen .was span{display:block}#meldungen .was span{font-size:15px;color:var(--leise)}
-#meldungen .an{display:grid;place-items:center}
+.block{border-top:2px solid var(--linie);margin-top:32px;padding-top:24px;max-width:460px}.block .paar{margin-top:12px}.block form{display:grid;gap:12px}.block .paar>*{flex:0 1 auto;padding:0 18px}
 .ortsuche{position:relative;max-width:340px;margin-top:10px}
 .treffer{position:absolute;z-index:5;left:0;right:0;top:calc(100% + 4px);background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 0 0 2px var(--wand),0 12px 28px #10262b40}
 .treffer button{display:block;width:100%;height:auto;padding:8px 14px;border:0;border-radius:0;text-align:left}

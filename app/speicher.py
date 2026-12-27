@@ -15,18 +15,13 @@ def nur_pixoo(f: dict) -> bool:
     return f["typ"] == "divoom" and not f["ansicht"].startswith("datei:")
 
 
-def warnwahl(unwetter: bool, leicht: bool, flut: bool) -> dict:
-    """Welche Meldungen gross erscheinen. "popup" steht nur noch fuer Versionen bis 1.6 dabei,
-    falls das Board nach einem Update zurueckfaellt."""
-    return {"unwetter": unwetter, "leicht": leicht, "flut": flut, "popup": "alle" if leicht else "schwer" if unwetter or flut else "aus"}
-
-
 def standard() -> dict:
     return {
         "pixoo": {"ip": "", "helligkeit": 60, "animation": "sofort", "nacht": {"aktiv": False, "von": "23:00", "bis": "06:30"}},
         "pause": False,
+        # Wird nicht mehr benutzt, nur falls das Board nach einem Update auf 1.9.0 zurueckfaellt
         "popup": {"aktiv": True, "dauer": 30},
-        "warnung": warnwahl(True, False, False),
+        "warnung": {"unwetter": False, "leicht": False, "flut": False, "popup": "aus"},
         "ort": {**BRAKE, "hoehe": 0},
         "warn_gezeigt": [],
         "folien": [
@@ -91,10 +86,6 @@ class Speicher:
                 continue
             if any(f["typ"] == "erinnerungen" for f in d["folien"]):   # Erinnerungen gibt es nicht mehr
                 d["folien"], neu = [f for f in d["folien"] if f["typ"] != "erinnerungen"], True
-            if "unwetter" not in d["warnung"]:
-                ab, hat = d["warnung"]["popup"], {f["typ"] for f in d["folien"] if f["aktiv"]}
-                d["warnung"] = warnwahl(ab != "aus" and "warnung" in hat, ab == "alle" and "warnung" in hat, ab != "aus" and "pegel" in hat)
-                neu = True
         if "ort" not in self.gelesen:
             orte = [f["ort"] for f in self.daten["folien"] if f["typ"] in ("wetter", "warnung") and f["ort"]]
             self.daten["ort"], neu = dict(orte[0]) if orte else self.daten["ort"], True
@@ -130,7 +121,7 @@ class Speicher:
             d.update(d["zwei"])
         d.pop("zwei", None)
         d["stand"] = self.stand
-        for k in ("warn_gezeigt", "erinnerungen", "popup"):
+        for k in ("warnung", "warn_gezeigt", "erinnerungen", "popup"):
             d.pop(k, None)
         d["divoom"] = {"benutzer": d["divoom"]["benutzer"]} if d["divoom"] else None
         for k in d["kalender"]:

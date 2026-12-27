@@ -103,12 +103,24 @@
     <h2>Einstellungen</h2>
     <div class="zwei">
       <div class="gross">
-        <h3>Was darf die Diashow unterbrechen?</h3>
-        <p class="leise">Diese Meldungen erscheinen kurz groß und in normaler Helligkeit, auch nachts. Verlass dich nicht allein darauf, zum Beispiel wenn LED Control oder das Internet aus ist.</p>
-        <div id="meldungen"></div>
-        <h3 class="abstand">Ort für Wetter und Warnungen</h3>
+        <h3>Ort für Wetter und Warnungen</h3>
         <p class="leise">Gilt für alle Folien auf allen Bildschirmen.</p>
         <div id="ort"></div>
+        <div class="block">
+          <h3>Updates</h3>
+          <p class="leise" id="up-text"></p><p id="up-neu" hidden></p>
+          <div class="paar"><button class="voll" id="up-los" hidden>Update laden</button><button id="up-suche">Nach Updates suchen</button></div>
+        </div>
+        <div class="block">
+          <h3>Divoom-Konto</h3>
+          <details id="d-an"><summary>Anmelden</summary><form id="f-divoom">
+            <p class="leise">Nur nötig für Bilder von Leuten, denen du folgst, und um sehr weit zu blättern.</p>
+            <label>E-Mail<input name="benutzer" type="email" required autocomplete="off"></label>
+            <label>Passwort<input name="passwort" type="password" required autocomplete="off"></label>
+            <button>Anmelden</button>
+          </form></details>
+          <div id="d-konto" hidden><p class="leise" id="d-wer"></p><button id="d-ab">Abmelden</button></div>
+        </div>
       </div>
       <div class="seite">
         <h3>Geräte</h3>
@@ -125,21 +137,6 @@
           <p class="leise" id="zwei-text"></p>
           <button type="button" class="still rot" id="zwei-weg" hidden>Bildschirm entfernen</button>
         </form>
-        <div class="teil">
-          <h4>Divoom-Konto</h4>
-          <details id="d-an"><summary>Anmelden</summary><form id="f-divoom">
-            <p class="leise">Nur nötig für Bilder von Leuten, denen du folgst, und um sehr weit zu blättern.</p>
-            <label>E-Mail<input name="benutzer" type="email" required autocomplete="off"></label>
-            <label>Passwort<input name="passwort" type="password" required autocomplete="off"></label>
-            <button>Anmelden</button>
-          </form></details>
-          <div id="d-konto" hidden><p class="leise" id="d-wer"></p><button id="d-ab">Abmelden</button></div>
-        </div>
-        <div class="teil">
-          <h4>Updates</h4>
-          <p class="leise" id="up-text"></p><p id="up-neu" hidden></p>
-          <div class="paar"><button class="voll" id="up-los" hidden>Update laden</button><button id="up-suche">Nach Updates suchen</button></div>
-        </div>
       </div>
     </div>
     <p class="leise quellen">Wetter, Vorhersage und Warnungen: Datenbasis Deutscher Wetterdienst, eigene Bearbeitung. Weser: Vorhersage vom <a href="https://wasserstand.bsh.de/brake" target="_blank" rel="noreferrer">BSH</a> unter <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noreferrer">CC BY 4.0</a>, eigene Darstellung, Messwerte von PEGELONLINE (WSV).</p>

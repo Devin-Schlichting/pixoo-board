@@ -428,21 +428,6 @@ def pegel(daten: dict, name: str, jetzt: datetime, phase: int = symbole.STAND) -
     return [f.bild]
 
 
-def sturmflut(e: dict, name: str, jetzt: datetime, phase: int = symbole.STAND) -> Image.Image:
-    f, farbe = Flaeche(), FLUTFARBE[e["stufe"]]
-    zeichen.wellen(f.d, 49, 62, phase)
-    f.d.rectangle((0, 0, 63, 63), None, farbe)
-    f.d.rectangle((0, 0, 63, 12), farbe)
-    f.text(32, 4, "Sturmflut", WEISS, mitte=True)
-    schwer = e["stufe"] != "Sturmflut"
-    if schwer:
-        f.text(32, 15, e["stufe"].rsplit(" ", 1)[0], farbe, mitte=True)
-    z, y = _meter(e["hoehe"], 1), 23 if schwer else 18
-    f.text(f.gross(32 - (gross_breite(z) + 8) // 2, y, z), y + 9, "m", GRAU)
-    f.text(32, 41 if schwer else 38, _uhrzeit(datetime.fromtimestamp(e["zeit"], jetzt.tzinfo), jetzt), farbe, mitte=True)
-    return f.bild
-
-
 def divoom(name: str) -> list[Image.Image]:
     """Platzhalter fuer die Vorschau; das echte Bild holt sich der Pixoo selbst."""
     f = Flaeche()

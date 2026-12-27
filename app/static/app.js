@@ -60,7 +60,7 @@ class Geraet {
   async zeichne(s) {
     // Dunkler gestellte Bildschirme auch hier dunkler zeigen, aber immer erkennbar
     const p = Z[this.n].pixoo, hell = s.nacht === "dunkel" ? Math.min(p.helligkeit, p.nacht.helligkeit ?? 1) : p.helligkeit;
-    this.leinwand.style.opacity = s.nacht === "aus" && !s.popup ? .12 : .35 + .65 * Math.sqrt(hell / 100);
+    this.leinwand.style.opacity = s.nacht === "aus" ? .12 : .35 + .65 * Math.sqrt(hell / 100);
     this.knopf.setAttribute("aria-label", schirmName(this.n) + " auswählen");
     if (s.version === this.version) return;
     const v = this.version = s.version, bild = new Image(); bild.src = mitSchirm("/api/bild.png?" + v, this.n);
@@ -101,7 +101,7 @@ function zeigeStand() {
   $("#zwei-text").textContent = S[2] ? S[2].verbunden ? "Der ESP32 ist per WLAN mit LED Control und per Bluetooth mit dem Bildschirm verbunden." : S[2].fehler : "";
   $("#zwei-weg").hidden = !S[2] || S[2].verbunden;
   document.querySelectorAll("#folien li").forEach(li => {
-    const f = F().find(x => x.id === li.dataset.id), an = f?.id === s.folie && !s.pause && !s.popup;
+    const f = F().find(x => x.id === li.dataset.id), an = f?.id === s.folie && !s.pause;
     if (!f) return;
     li.classList.toggle("laeuft", an);
     const t = an ? "Läuft gerade" + (s.seiten > 1 ? `, Seite ${s.seite + 1} von ${s.seiten}` : "") : kurzinfo(f), wo = $(".text span", li);
@@ -274,7 +274,7 @@ const eigene = () => Z[1].medien.filter(m => m.name.toLowerCase().includes(wort.
   karte(el("img", {src: `/api/medien/${m.id}.gif`, alt: "", loading: "lazy"}), m.name, "Eigenes Bild", ziele("bild", m.id, m.name),
     filter === "eigene" ? el("button", {className: "still rot", onclick: versuche(async () => { await api("DELETE", "medien/" + m.id); await allesNeu(); })}, "Löschen") : null));
 const online = b => karte(el("img", {src: "/api/divoom/bild.gif?datei=" + encodeURIComponent(b.datei), alt: "", loading: "lazy", onerror: e => e.target.replaceWith(el("div", {className: "ohne"}, "Keine Vorschau"))}),
-  b.name, b.von ? "von " + b.von : "Online", ziele("divoom", "datei:" + b.datei, b.name));
+  b.name, b.von ? "von " + b.von : "Divoom", ziele("divoom", "datei:" + b.datei, b.name));
 async function zeigeGalerie() {
   gefuellt = JSON.stringify([Z[1].medien, Z[1].divoom, schirme().map(schirmName)]);
   $("#filter").replaceChildren(...Object.entries(FILTER).map(([k, v]) => el("button", {type: "button", className: "pille", "aria-pressed": String(k === filter), onclick: () => { filter = k; zeigeGalerie(); }}, v)));
@@ -291,14 +291,25 @@ async function zeigeGalerie() {
 async function mehrOnline() {
   const n = ++lauf; $("#d-mehr").disabled = true; setze($("#g-hinweis"), "Lädt");
   try {
-    if (!$("#d-kat").options.length) $("#d-kat").append(el("option", {value: "meine"}, "Meine Bilder aus der Divoom-App"), ...(await api("GET", "divoom/kategorien")).map(k => el("option", {value: k.id, selected: k.id === 18}, k.name)));
+    if (!$("#d-kat").options.length) {
+      const k = await api("GET", "divoom/kategorien"), wahl = l => l.map(k => el("option", {value: k.id, selected: k.id === 18}, k.name));
+      if (!$("#d-kat").options.length) $("#d-kat").append(el("optgroup", {label: "Divoom"}, ...wahl(k.divoom), el("option", {value: "meine"}, "Meine Bilder aus der Divoom-App")), el("optgroup", {label: "iDotMatrix"}, ...wahl(k.idm)));
+    }
     const kat = filter === "online" && !wort ? $("#d-kat").value : "18";
     if (n !== lauf) return;
-    let l;
-    if (kat === "meine") { const d = await api("GET", "divoom/meine"); l = [...d.favoriten, ...d.eigene]; }
-    else l = await api("GET", `divoom/galerie?kategorie=${kat}&neu=${filter === "online" && $("#d-sort").value}&seite=${seite + 1}&suche=${encodeURIComponent(wort)}`);
+    $("#d-sort").hidden = kat.startsWith("idm:") || kat === "meine";
+    const s = encodeURIComponent(wort), abfragen = kat === "meine" ? [api("GET", "divoom/meine").then(d => [...d.favoriten, ...d.eigene])]
+      : kat.startsWith("idm:") ? [api("GET", `idm/galerie?kategorie=${kat.slice(4)}&seite=${seite + 1}`)]
+      : [api("GET", `divoom/galerie?kategorie=${kat}&neu=${filter === "online" && $("#d-sort").value}&seite=${seite + 1}&suche=${s}`),
+         ...(filter === "alle" || wort ? [api("GET", `idm/galerie?seite=${seite + 1}&suche=${s}`)] : [])];
+    // Faellt eine der beiden Galerien aus, kommen wenigstens die Bilder der anderen
+    const erg = await Promise.allSettled(abfragen);
     if (n !== lauf) return;
-    seite++; $("#bilder").append(...l.map(online)); $("#d-mehr").hidden = kat === "meine" || l.length < 8;
+    const da = erg.filter(e => e.status === "fulfilled").map(e => e.value);
+    if (!da.length) throw erg[0].reason;
+    const l = [];
+    for (let i = 0; i < Math.max(...da.map(x => x.length)); i++) for (const x of da) if (x[i]) l.push(x[i]);
+    seite++; $("#bilder").append(...l.map(online)); $("#d-mehr").hidden = kat === "meine" || !da.some(x => x.length >= 8);
     setze($("#g-hinweis"), $("#bilder").children.length ? "" : wort ? `Nichts zu „${wort}“ gefunden. Englische Wörter bringen mehr Treffer.` : "Hier gibt es keine Bilder.");
   } catch (e) { if (n === lauf) setze($("#g-hinweis"), e.message); }
   finally { if (n === lauf) $("#d-mehr").disabled = false; }
@@ -371,14 +382,7 @@ for (const [id, pfad] of [["#f-icloud", "kalender/icloud"], ["#f-link", "kalende
 $("#b-test").onclick = versuche(async () => { await api("POST", "testeintraege"); $("#b-kal").click(); await allesNeu(); setTimeout(zeigeTage, 1500); });
 
 // ---------- Einstellungen ----------
-const MELDUNG = {unwetter: ["Unwetter", "Warnstufe Rot und Violett"], leicht: ["Leichte Warnungen", "Gelb und Orange"], flut: ["Sturmflut", "Wenn für Brake angekündigt"]};
 function zeigeEinstellungen() {
-  $("#meldungen").style.setProperty("--n", schirme().length);
-  $("#meldungen").replaceChildren(...(schirme().length > 1 ? [el("span"), ...schirme().map(n => el("span", {className: "oben", title: schirmName(n)}, schirmName(n)))] : []),
-    ...Object.entries(MELDUNG).flatMap(([k, [name, info]]) => [el("div", {className: "was"}, el("b", {}, name), el("span", {}, info)), ...schirme().map(n => el("div", {className: "an"},
-      el("input", {type: "checkbox", checked: Z[n].warnung[k], "aria-label": `${name} auf ${schirmName(n)}`, onchange: versuche(async e => {
-        const {unwetter, leicht, flut} = {...Z[n].warnung, [k]: e.target.checked}; Z[n] = await api("PUT", "warnung", {unwetter, leicht, flut}, n);
-      })})))]));
   $("#ort").replaceChildren(ortFeld());
   const p = Z[1].pixoo, f = $("#f-eins").elements;
   f.name.value = schirmName(1); f.ip.value = p.ip; $("#anim").value = p.animation ?? "sofort";

@@ -10,6 +10,7 @@ import httpx
 import lzallright
 from Crypto.Cipher import AES
 from PIL import Image
+from . import idm_galerie
 from .medien import lesen
 
 API, DATEIEN = "https://app.divoom-gz.com/", "https://f.divoom-gz.com/"
@@ -121,12 +122,20 @@ class Vorschau:
         return self.ordner / (hashlib.sha1(datei.encode()).hexdigest() + ".gif")
 
     async def gif(self, datei: str) -> Path:
-        if not DATEI.match(datei):
+        idm = idm_galerie.DATEI.match(datei)
+        if not idm and not DATEI.match(datei):
             raise DivoomFehler("Ungültige Bildnummer")
         p = self._pfad(datei)
         async with self.gleichzeitig:
             if p.exists():
                 p.touch()
+                return p
+            if idm:
+                try:
+                    bilder, tempo = await idm_galerie.laden(datei)
+                except idm_galerie.IdmFehler as e:
+                    raise DivoomFehler(str(e)) from e
+                await asyncio.to_thread(self._ablegen, p, bilder, tempo)
                 return p
             try:
                 roh = bytearray()
@@ -142,7 +151,9 @@ class Vorschau:
         return p
 
     def _speichern(self, p: Path, roh: bytes):
-        bilder, tempo = entschluesseln(roh)
+        self._ablegen(p, *entschluesseln(roh))
+
+    def _ablegen(self, p: Path, bilder: list, tempo: int):
         tmp = p.with_suffix(".tmp")
         bilder[0].save(tmp, "GIF", save_all=True, append_images=bilder[1:], duration=tempo, loop=0)
         tmp.replace(p)
