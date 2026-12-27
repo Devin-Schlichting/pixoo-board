@@ -52,8 +52,9 @@
 
   <section id="o-galerie" hidden>
     <div class="zeile"><h2>Galerie</h2><button class="voll" id="m-waehlen">Bild oder GIF hochladen</button><input type="file" id="m-datei" accept="image/gif,image/png,image/jpeg,image/webp" multiple hidden></div>
-    <form id="suche" role="search"><input type="search" id="wort" maxlength="60" aria-label="Bilder suchen" placeholder="Bilder suchen, auch online"><div id="filter"></div></form>
-    <div id="g-online" class="reihe" hidden><select id="d-kat" aria-label="Kategorie"></select><select id="d-sort" aria-label="Sortierung"><option value="false">Beliebteste zuerst</option><option value="true">Neueste zuerst</option></select></div>
+    <div id="quelle" role="group" aria-label="Woher die Bilder kommen"></div>
+    <form id="g-divoom" role="search" hidden><input type="search" id="wort" maxlength="60" aria-label="Bilder bei Divoom suchen" placeholder="Bei Divoom suchen, zum Beispiel cat"><select id="d-kat" aria-label="Kategorie"></select><select id="d-sort" aria-label="Sortierung"><option value="false">Beliebteste zuerst</option><option value="true">Neueste zuerst</option></select></form>
+    <div id="g-idm" class="reihe" role="group" aria-label="Kategorie" hidden></div>
     <div id="g-eigene" hidden>
       <label class="schalten links"><input type="checkbox" id="m-ganz"><span>Beim Hochladen das ganze Bild behalten, auch mit schwarzem Rand</span></label>
       <div class="reihe" id="m-alle"></div>

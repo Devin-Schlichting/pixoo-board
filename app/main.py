@@ -335,7 +335,7 @@ def divoom_abmelden():
 @app.get("/api/divoom/kategorien")
 def divoom_kategorien():
     return {"divoom": [{"id": i, "name": n} for i, n in divoom.KATEGORIEN.items()],
-            "idm": [{"id": "idm:" + k, "name": n} for k, (_, n) in idm_galerie.KATEGORIEN.items()]}
+            "idm": [{"id": k, "name": n} for k, (_, n) in idm_galerie.KATEGORIEN.items()]}
 
 
 @app.get("/api/divoom/galerie")
@@ -362,10 +362,7 @@ async def divoom_galerie(kategorie: int = 18, neu: bool = False, seite: Annotate
 
 
 @app.get("/api/idm/galerie")
-async def idm_bilder(kategorie: str = "alltag", seite: Annotated[int, Field(ge=1, le=500)] = 1, suche: Annotated[str, Field(max_length=60)] = ""):
-    """iDotMatrix-Galerie. Ein Suchwort findet nur etwas, wenn es zu einer Kategorie passt."""
-    if suche.strip() and not (kategorie := idm_galerie.kategorie_zu(suche)):
-        return []
+async def idm_bilder(kategorie: str = "alltag", seite: Annotated[int, Field(ge=1, le=500)] = 1):
     if kategorie not in idm_galerie.KATEGORIEN:
         raise HTTPException(422, "Diese Kategorie gibt es nicht")
     try:

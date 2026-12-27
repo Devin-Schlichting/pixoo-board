@@ -2,7 +2,7 @@
 
 Keine offizielle Schnittstelle. Ablauf nach markusressel/idotmatrix-api-client (docs/DEVICE-PROTOCOL.md).
 Der Server gehoert dem Hersteller, deshalb: Pausen zwischen den Abfragen und jedes Bild nur einmal laden.
-Die Bilder haben keine Namen, gesucht werden kann also nur nach Kategorien.
+Die Bilder haben keine Namen, deshalb gibt es dort nur Kategorien und keine Suche.
 """
 import asyncio, base64, hashlib, json, re, secrets, time
 from urllib.parse import quote_plus, unquote
@@ -17,20 +17,11 @@ KOPF = {"User-Agent": "okhttp/4.12.0"}
 DATEI = re.compile(r"^idm/[A-Za-z0-9_\-]+(\.[A-Za-z0-9]+)?$")
 KATEGORIEN = {"alltag": ("日常", "Alltag"), "feste": ("节日", "Feste"), "emojis": ("表情", "Emojis"),
               "kreativ": ("创意", "Kreativ"), "geschaeft": ("商业", "Geschäft")}
-WORTE = {"feste": "fest feier weihnacht christmas xmas santa nikolaus ostern easter halloween silvester neujahr new year geburtstag birthday valentin party",
-         "emojis": "emoji smiley gesicht face smile lachen", "kreativ": "kreativ kunst creative art muster",
-         "geschaeft": "geschäft laden shop business open geöffnet sale rabatt", "alltag": "alltag daily"}
 MENGE, PAUSE, MERKEN, MAX = 12, 0.5, 900, 6 * 1024 * 1024
 
 
 class IdmFehler(Exception):
     pass
-
-
-def kategorie_zu(wort: str) -> str | None:
-    """Kategorie, die zu einem Suchwort passt"""
-    w = wort.lower().strip()
-    return next((k for k, l in WORTE.items() if len(w) > 2 and any(x.startswith(w) or len(x) > 3 and w.startswith(x) for x in l.split())), None)
 
 
 def _kodiert(werte: dict) -> str:

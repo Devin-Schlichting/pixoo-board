@@ -804,7 +804,6 @@ def test_idm_galerie(tmp_path, monkeypatch):
         assert s.art == ("medium", "datei:idm/abc123") and s.bild.height == 320 and s.tempo == 120
         assert sum("images" in u for u in gefragt) == 1
     asyncio.run(lauf())
-    assert [g.kategorie_zu(w) for w in ("Weihnachten", "weihn", "smiley", "Katze", "ab", "art")] == ["feste", "feste", "emojis", None, None, "kreativ"]
     assert not g.DATEI.match("idm/../x") and not g.DATEI.match("idm/a/b") and g.auspacken(roh) == roh
     with pytest.raises(ValueError):
         g.auspacken(b"<html>" + b"a" * 100 + "ä".encode())

@@ -254,8 +254,8 @@ $("#b-pause").onclick = versuche(() => api("PUT", "pause", {pause: !S[schirm].pa
 $("#b-weiter").onclick = versuche(() => api("POST", "weiter", null, schirm));
 
 // ---------- Galerie ----------
-let filter = "alle", wort = "", seite = 0, lauf = 0, gefuellt = "";
-const FILTER = {alle: "Alle", eigene: "Eigene", online: "Online", ziffer: "Zifferblätter"};
+let quelle = "divoom", idmKat = "alltag", kategorien, wort = "", seite = 0, lauf = 0, gefuellt = "";
+const QUELLEN = {divoom: "Divoom", idm: "iDotMatrix", eigene: "Eigene"};
 /** Knoepfe, die ein Bild auf einen Bildschirm legen oder wieder wegnehmen */
 function ziele(typ, ansicht, name, nur) {
   const kasten = el("div", {className: "ziele"});
@@ -270,56 +270,53 @@ function ziele(typ, ansicht, name, nur) {
   male(); return kasten;
 }
 const karte = (bild, name, von, z, ...mehr) => el("li", {}, el("div", {className: "bild"}, bild), el("span", {className: "name", title: name}, name), el("span", {className: "von"}, von), z, ...mehr);
-const eigene = () => Z[1].medien.filter(m => m.name.toLowerCase().includes(wort.toLowerCase())).reverse().map(m =>
+const eigene = () => [...Z[1].medien].reverse().map(m =>
   karte(el("img", {src: `/api/medien/${m.id}.gif`, alt: "", loading: "lazy"}), m.name, "Eigenes Bild", ziele("bild", m.id, m.name),
-    filter === "eigene" ? el("button", {className: "still rot", onclick: versuche(async () => { await api("DELETE", "medien/" + m.id); await allesNeu(); })}, "Löschen") : null));
+    el("button", {className: "still rot", onclick: versuche(async () => { await api("DELETE", "medien/" + m.id); await allesNeu(); })}, "Löschen")));
 const online = b => karte(el("img", {src: "/api/divoom/bild.gif?datei=" + encodeURIComponent(b.datei), alt: "", loading: "lazy", onerror: e => e.target.replaceWith(el("div", {className: "ohne"}, "Keine Vorschau"))}),
   b.name, b.von ? "von " + b.von : "Divoom", ziele("divoom", "datei:" + b.datei, b.name));
+const pillen = (wo, liste, aktiv, beiKlick) => $(wo).replaceChildren(...liste.map(([k, v]) => el("button", {type: "button", className: "pille", "aria-pressed": String(k === aktiv), onclick: () => beiKlick(k)}, v)));
 async function zeigeGalerie() {
   gefuellt = JSON.stringify([Z[1].medien, Z[1].divoom, schirme().map(schirmName)]);
-  $("#filter").replaceChildren(...Object.entries(FILTER).map(([k, v]) => el("button", {type: "button", className: "pille", "aria-pressed": String(k === filter), onclick: () => { filter = k; zeigeGalerie(); }}, v)));
-  $("#g-online").hidden = filter !== "online" || !!wort; $("#g-eigene").hidden = filter !== "eigene"; $("#g-ziffer").hidden = filter !== "ziffer"; $("#bilder").hidden = filter === "ziffer";
-  $("#d-mehr").hidden = true; seite = 0; lauf++;
-  setze($("#g-hinweis"), "");
-  if (filter === "ziffer") return zeigeZiffer();
-  const l = filter === "online" ? [] : eigene();
-  $("#bilder").replaceChildren(...l);
-  $("#m-alle").replaceChildren(...(Z[1].medien.length > 1 ? [el("b", {}, "Alle eigenen abwechselnd zeigen:"), ziele("bild", "alle", "Eigene Bilder")] : []));
-  if (filter === "eigene") return setze($("#g-hinweis"), l.length ? "" : wort ? `Kein eigenes Bild heißt so ähnlich wie „${wort}“.` : "Noch keine eigenen Bilder. Es gehen GIF, PNG, JPG und WebP.");
+  pillen("#quelle", Object.entries(QUELLEN), quelle, k => { quelle = k; zeigeGalerie(); });
+  for (const k in QUELLEN) $("#g-" + k).hidden = k !== quelle;
+  $("#bilder").replaceChildren(); $("#d-mehr").hidden = true; $("#g-ziffer").hidden = true; seite = 0;
+  const n = ++lauf; setze($("#g-hinweis"), "");
+  if (quelle === "eigene") {
+    $("#m-alle").replaceChildren(...(Z[1].medien.length > 1 ? [el("b", {}, "Alle eigenen abwechselnd zeigen:"), ziele("bild", "alle", "Eigene Bilder")] : []));
+    $("#bilder").append(...eigene());
+    return setze($("#g-hinweis"), Z[1].medien.length ? "" : "Noch keine eigenen Bilder. Es gehen GIF, PNG, JPG und WebP.");
+  }
+  try { kategorien ??= await api("GET", "divoom/kategorien"); }
+  catch (e) { if (n === lauf) setze($("#g-hinweis"), e.message); return; }
+  if (n !== lauf) return;
+  if (quelle === "idm") pillen("#g-idm", kategorien.idm.map(k => [k.id, k.name]), idmKat, k => { idmKat = k; zeigeGalerie(); });
+  else {
+    if (!$("#d-kat").options.length) $("#d-kat").append(...kategorien.divoom.map(k => el("option", {value: k.id, selected: k.id === 18}, k.name)), el("option", {value: "meine"}, "Meine Bilder aus der Divoom-App"), el("option", {value: "ziffer"}, "Zifferblätter"));
+    const kat = $("#d-kat").value;
+    $("#d-kat").hidden = !!wort; $("#d-sort").hidden = !wort && ["meine", "ziffer"].includes(kat);
+    if (!wort && kat === "ziffer") { $("#g-ziffer").hidden = false; return zeigeZiffer(); }
+  }
   await mehrOnline();
 }
 async function mehrOnline() {
-  const n = ++lauf; $("#d-mehr").disabled = true; setze($("#g-hinweis"), "Lädt");
+  const n = ++lauf, kat = wort ? "18" : $("#d-kat").value; $("#d-mehr").disabled = true; setze($("#g-hinweis"), "Lädt");
   try {
-    if (!$("#d-kat").options.length) {
-      const k = await api("GET", "divoom/kategorien"), wahl = l => l.map(k => el("option", {value: k.id, selected: k.id === 18}, k.name));
-      if (!$("#d-kat").options.length) $("#d-kat").append(el("optgroup", {label: "Divoom"}, ...wahl(k.divoom), el("option", {value: "meine"}, "Meine Bilder aus der Divoom-App")), el("optgroup", {label: "iDotMatrix"}, ...wahl(k.idm)));
-    }
-    const kat = filter === "online" && !wort ? $("#d-kat").value : "18";
+    const l = quelle === "idm" ? await api("GET", `idm/galerie?kategorie=${idmKat}&seite=${seite + 1}`)
+      : kat === "meine" ? await api("GET", "divoom/meine").then(d => [...d.favoriten, ...d.eigene])
+      : await api("GET", `divoom/galerie?kategorie=${kat}&neu=${$("#d-sort").value}&seite=${seite + 1}&suche=${encodeURIComponent(wort)}`);
     if (n !== lauf) return;
-    $("#d-sort").hidden = kat.startsWith("idm:") || kat === "meine";
-    const s = encodeURIComponent(wort), abfragen = kat === "meine" ? [api("GET", "divoom/meine").then(d => [...d.favoriten, ...d.eigene])]
-      : kat.startsWith("idm:") ? [api("GET", `idm/galerie?kategorie=${kat.slice(4)}&seite=${seite + 1}`)]
-      : [api("GET", `divoom/galerie?kategorie=${kat}&neu=${filter === "online" && $("#d-sort").value}&seite=${seite + 1}&suche=${s}`),
-         ...(filter === "alle" || wort ? [api("GET", `idm/galerie?seite=${seite + 1}&suche=${s}`)] : [])];
-    // Faellt eine der beiden Galerien aus, kommen wenigstens die Bilder der anderen
-    const erg = await Promise.allSettled(abfragen);
-    if (n !== lauf) return;
-    const da = erg.filter(e => e.status === "fulfilled").map(e => e.value);
-    if (!da.length) throw erg[0].reason;
-    const l = [];
-    for (let i = 0; i < Math.max(...da.map(x => x.length)); i++) for (const x of da) if (x[i]) l.push(x[i]);
-    seite++; $("#bilder").append(...l.map(online)); $("#d-mehr").hidden = kat === "meine" || !da.some(x => x.length >= 8);
-    setze($("#g-hinweis"), $("#bilder").children.length ? "" : wort ? `Nichts zu „${wort}“ gefunden. Englische Wörter bringen mehr Treffer.` : "Hier gibt es keine Bilder.");
+    seite++; $("#bilder").append(...l.map(online)); $("#d-mehr").hidden = quelle === "divoom" && kat === "meine" || l.length < 8;
+    setze($("#g-hinweis"), $("#bilder").children.length ? "" : quelle === "divoom" && wort ? `Nichts zu „${wort}“ gefunden. Englische Wörter bringen mehr Treffer.` : "Hier gibt es keine Bilder.");
   } catch (e) { if (n === lauf) setze($("#g-hinweis"), e.message); }
   finally { if (n === lauf) $("#d-mehr").disabled = false; }
 }
 $("#d-mehr").onclick = mehrOnline;
 $("#d-kat").onchange = $("#d-sort").onchange = () => zeigeGalerie();
 let tippt;
-const suche = () => { clearTimeout(tippt); const neu = $("#wort").value.trim(); if (neu === wort) return; wort = neu; if (filter === "ziffer") filter = "alle"; zeigeGalerie(); };
+const suche = () => { clearTimeout(tippt); const neu = $("#wort").value.trim(); if (neu === wort) return; wort = neu; zeigeGalerie(); };
 $("#wort").oninput = () => { clearTimeout(tippt); tippt = setTimeout(suche, 500); };
-$("#suche").onsubmit = e => { e.preventDefault(); suche(); };
+$("#g-divoom").onsubmit = e => { e.preventDefault(); suche(); };
 let uSeite = 0;
 const zifferKnopf = (ansicht, name) => ziele("divoom", ansicht, name, [1]);
 const zeigeZiffer = versuche(async () => {
@@ -348,7 +345,7 @@ $("#m-datei").onchange = async e => {
         const j = await r.json().catch(() => null);
         if (!r.ok) throw new Error(`${d.name}: ${j?.detail ?? "Fehler"}`);
       }
-    } finally { await ladeAlles(); filter = "eigene"; wort = $("#wort").value = ""; zeigeGalerie(); }
+    } finally { await ladeAlles(); quelle = "eigene"; zeigeGalerie(); }
   });
 };
 

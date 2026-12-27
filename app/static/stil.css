@@ -98,9 +98,10 @@ main{max-width:1240px;margin:0 auto;padding:34px 20px 72px}
 .fehler{color:#b3260c;font-size:15px;font-weight:600;margin-top:8px}
 
 /* Galerie */
-#suche{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}#suche input{flex:999 1 280px;width:auto}
-#filter{display:flex;flex-wrap:wrap;gap:8px}#filter button{padding:0 16px}
-#g-online,#g-eigene,#g-ziffer{margin-bottom:22px}#g-online select{flex:0 1 280px}
+#quelle{display:flex;gap:4px;margin-bottom:18px;padding:5px;border-radius:28px;background:var(--minze);max-width:480px}
+#quelle button{flex:1;padding:0 8px;border-color:transparent;background:none}#quelle button[aria-pressed=true]{background:var(--wand)}
+#g-divoom{display:flex;flex-wrap:wrap;gap:10px}#g-divoom input{flex:999 1 280px;width:auto}#g-divoom select{flex:1 1 210px;width:auto}
+#g-divoom,#g-idm,#g-eigene,#g-ziffer{margin-bottom:22px}#g-idm{gap:8px}#g-idm button{padding:0 16px}
 #g-eigene,#g-ziffer{gap:14px;display:grid}#g-ziffer p{max-width:60ch}#g-ziffer>button{justify-self:start}.kurz{max-width:320px}
 #m-alle{align-items:center}#m-alle .ziele{display:flex;gap:8px}
 #bilder{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:28px 20px;margin-bottom:26px}

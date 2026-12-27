@@ -60,7 +60,7 @@ Das Bluetooth-Protokoll ist nicht offiziell dokumentiert. Grundlage waren die Be
   Es gibt keine Anmeldung, also nicht ins Internet freigeben. `start.bat` zeigt die Adresse fürs Handy an.
 - Divoom-Bilder werden einmal geladen und dann aus dem eigenen Speicher geschickt (Zufallsbilder und Zifferblätter nicht).
 - Die Online-Galerie von iDotMatrix ist ebenfalls keine offizielle Schnittstelle. Ablauf nach markusressel/idotmatrix-api-client.
-  Ihre Bilder haben keine Namen, die Suche findet dort deshalb nur ganze Kategorien (zum Beispiel „Weihnachten“).
+  Ihre Bilder haben keine Namen, deshalb gibt es dort nur Kategorien und keine Suche.
 - Die Divoom-Galerie ist keine offizielle Schnittstelle und kann ausfallen. Format und Adressen nach redphx/apixoo (MIT)
   und tidyhf/Pixoo64-Advanced-Tools. Vom Divoom-Passwort wird nur der MD5-Wert gespeichert. Der reicht aber zum Anmelden,
   also ein Passwort nehmen, das du sonst nirgends benutzt.
