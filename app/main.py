@@ -39,10 +39,27 @@ def S() -> Schau:
     return {1: schau, 2: zwei, 3: beide}[nr.get()]
 
 
+def _hafen():
+    """Mitgeliefertes Bild fuer die Leinwand. Kommt genau einmal dazu, wer es loescht, ist es los."""
+    if not sp.daten["zwei"] or sp.daten.get("hafen"):
+        return
+    try:
+        m = schau.medien.neu("Hafen", (Path(__file__).parent / "bilder" / "hafen.gif").read_bytes(), False)
+    except (OSError, MedienFehler) as e:
+        logging.warning("Hafenbild nicht eingefuegt: %r", e)
+        return
+    sp.daten["medien"].append(m)
+    if sp.daten["zusammen"]["folien"] is not None:
+        sp.daten["zusammen"]["folien"].append(Folie(id=neue_id(), typ="bild", dauer=20, ansicht=m["id"], ueber_beide=True).model_dump())
+    sp.daten["hafen"] = True
+    sp.sichern()
+
+
 @asynccontextmanager
 async def leben(_):
     global schau, zwei, beide
     schau = Schau(sp)
+    _hafen()
     zwei = Zwei(schau)
     schau.weitere.append(zwei)
     beide = schau.beide = zwei.beide = Zusammen(schau, zwei)

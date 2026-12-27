@@ -156,7 +156,7 @@ class Speicher:
             d["folien"] = z["folien"] or []
         d["zusammen"] = {"modus": self.zusammen(), "anordnung": z["anordnung"]}
         d["stand"] = self.stand
-        for k in ("warn_gezeigt", "erinnerungen", "popup"):
+        for k in ("warn_gezeigt", "erinnerungen", "popup", "hafen"):
             d.pop(k, None)
         d["divoom"] = {"benutzer": d["divoom"]["benutzer"]} if d["divoom"] else None
         for k in d["kalender"]:

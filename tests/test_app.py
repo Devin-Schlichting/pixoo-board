@@ -844,6 +844,15 @@ def test_beide_zusammen(tmp_path, monkeypatch):
         assert c.put("/api/folien?schirm=3", json=[{"typ": "divoom", "ansicht": "empfohlen"}]).status_code == 422
         assert c.delete(f"/api/medien/{mid}").status_code == 200 and [f["typ"] for f in c.get("/api/zustand?schirm=3").json()["folien"]] == ["uhr"]
         c.put("/api/zusammen", json={**z, "modus": "getrennt"}); assert c.get("/api/status").json()["schirme"] == 2
+    # Das Hafenbild kommt beim Neustart genau einmal dazu und bleibt nach dem Loeschen weg
+    for n in range(2):
+        with TestClient(m.app) as c:
+            f = c.get("/api/zustand").json()["medien"]
+            assert [x["name"] for x in f] == ["Hafen"] and [x["typ"] for x in m.sp.daten["zusammen"]["folien"]] == ["uhr", "bild"]
+    with TestClient(m.app) as c:
+        c.delete(f"/api/medien/{f[0]['id']}")
+    with TestClient(m.app) as c:
+        assert c.get("/api/zustand").json()["medien"] == []
 
 
 def test_breite_bilder(tmp_path):
