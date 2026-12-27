@@ -12,6 +12,7 @@ from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
 from .schau import PEGEL, Schau, in_nacht, jetzt, mit_wetter
 from .speicher import Speicher, neue_id, nur_pixoo
+from .zusammen import Zusammen
 from .zwei import Zwei, gif
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -19,11 +20,12 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 sp = Speicher(os.environ.get("DATEN", "/data"))
 schau: Schau = None
 zwei: Zwei = None
+beide: Zusammen = None
 nr = ContextVar("bildschirm", default=1)   # welchen Bildschirm die Anfrage meint
 
 
-async def _bildschirm(schirm: Annotated[int, Field(ge=1, le=2)] = 1):
-    if schirm == 2 and not sp.daten["zwei"]:
+async def _bildschirm(schirm: Annotated[int, Field(ge=1, le=3)] = 1):
+    if schirm > 1 and not sp.daten["zwei"]:
         raise HTTPException(404, "Der zweite Bildschirm ist nicht eingerichtet. Lade die Seite neu.")
     nr.set(schirm)
 
@@ -34,16 +36,58 @@ def D():
 
 
 def S() -> Schau:
-    return zwei if nr.get() == 2 else schau
+    return {1: schau, 2: zwei, 3: beide}[nr.get()]
+
+
+def _hafen():
+    """Mitgeliefertes Bild fuer die Leinwand. Kommt genau einmal dazu, wer es loescht, ist es los."""
+    if not sp.daten["zwei"] or sp.daten.get("hafen"):
+        return
+    try:
+        m = schau.medien.neu("Hafen", (Path(__file__).parent / "bilder" / "hafen.gif").read_bytes(), False)
+    except (OSError, MedienFehler) as e:
+        logging.warning("Hafenbild nicht eingefuegt: %r", e)
+        return
+    # Aus Version 1.8 liegt es vielleicht noch ohne breite Fassung da: durch das neue ersetzen
+    # Nur bei genau gleichem Inhalt, ein eigenes Bild mit dem Namen bleibt unberuehrt.
+    neu = schau.medien.streifen(m["id"]).tobytes()
+    alt = {x["id"] for x in sp.daten["medien"] if x["name"] == "Hafen" and schau.medien.streifen(x["id"]).tobytes() == neu}
+    sp.daten["medien"] = [x for x in sp.daten["medien"] if x["id"] not in alt] + [m]
+    for wo in sp.alle_folien():
+        for f in wo["folien"]:
+            if f["typ"] == "bild" and f["ansicht"] in alt:
+                f["ansicht"] = m["id"]
+    for a in alt:
+        schau.medien.weg(a)
+    z = sp.daten["zusammen"]["folien"]
+    if z is not None and not any(f["ansicht"] == m["id"] for f in z):
+        z.append(Folie(id=neue_id(), typ="bild", dauer=20, ansicht=m["id"], ueber_beide=True).model_dump())
+    sp.daten["hafen"] = m["id"]
+    sp.sichern()
+
+
+def _gemeinsame_folien():
+    """Der Bereich Zusammen hat eigene Folien. Sie beginnen als Kopie der Folien des ersten."""
+    z = sp.daten["zusammen"]
+    if not sp.daten["zwei"] or z["folien"] is not None:
+        return
+    z["folien"] = [{**f, "id": neue_id(), "ueber_beide": f["typ"] == "bild"} for f in sp.daten["folien"] if not nur_pixoo(f)]
+    h = sp.daten.get("hafen")
+    if any(m["id"] == h for m in sp.daten["medien"]) and not any(f["ansicht"] == h for f in z["folien"]):
+        z["folien"].append(Folie(id=neue_id(), typ="bild", dauer=20, ansicht=h, ueber_beide=True).model_dump())
+    sp.sichern()
 
 
 @asynccontextmanager
 async def leben(_):
-    global schau, zwei
+    global schau, zwei, beide
     schau = Schau(sp)
+    _hafen()
+    _gemeinsame_folien()
     zwei = Zwei(schau)
     schau.weitere.append(zwei)
-    aufgaben = [asyncio.create_task(schau.schleife()), asyncio.create_task(zwei.schleife()), asyncio.create_task(schau.daten_schleife())]
+    beide = schau.beide = zwei.beide = Zusammen(schau, zwei)
+    aufgaben = [asyncio.create_task(schau.schleife()), asyncio.create_task(zwei.schleife()), asyncio.create_task(beide.schleife()), asyncio.create_task(schau.daten_schleife())]
     yield
     for a in aufgaben:
         a.cancel()
@@ -77,6 +121,7 @@ class Folie(BaseModel):
     farbe_text: str = Field("", pattern=FARBE)
     datum: str = Field("", pattern=r"^(\d{4}-\d\d-\d\d)?$")      # eigener Countdown
     jaehrlich: bool = False
+    ueber_beide: bool = False      # Bilder auf der Leinwand ueber beide Bildschirme ziehen
 
 
 ANSICHTEN = {"pegel": ("brake", "countdown", "latte"), "warnung": ("",), "wetter": ("jetzt", "tage", "stunden", "wind"), "uhr": ("", "zeiger", "worte", "wetter", "gross"),
@@ -165,11 +210,14 @@ def status():
             "nacht": d["pixoo"]["nacht"].get("art", "aus") if in_nacht(d["pixoo"]["nacht"], jetzt()) else "",
             "ip": d["pixoo"]["ip"], "schirm": nr.get(), "schirme": 2 if sp.daten["zwei"] else 1, "verbunden": schau.verbunden, "fehler": schau.fehler,
             "kalender": quellen, "wetter": orte,
+            "abgleich": list(beide.gemessen) if nr.get() == 3 else None,
             "wetterquelle": _quellen(d["folien"]), "programm": update.VERSION, "zeit": jetzt().strftime("%Y-%m-%dT%H:%M")}
 
 
 @app.get("/api/bild.png")
 def aktuelles_bild():
+    if nr.get() == 3:
+        return _png(beide.ansicht(beide.bild))
     return _png(S().bild)
 
 
@@ -179,7 +227,8 @@ def folien_bild(fid: str):
     seite = S().bauen(f)[0][0]
     # Bei bewegten Symbolen die Phase nehmen, die als Standbild am besten aussieht
     y = 64 * symbole.STAND if f["typ"] not in ("bild", "divoom") and seite.height > 64 else 0
-    return _png(seite.crop((0, y, 64, y + 64)))
+    seite = seite.crop((0, y, seite.width, y + 64))
+    return _png(beide.ansicht(seite) if nr.get() == 3 else seite)
 
 
 _ablaeufe = {}   # Pruefsumme -> fertiges GIF
@@ -196,7 +245,7 @@ def folien_ablauf(fid: str, anfrage: Request):
     if marke not in _ablaeufe:
         if len(_ablaeufe) > 80:
             _ablaeufe.clear()
-        _ablaeufe[marke] = gif(streifen, dauern)
+        _ablaeufe[marke] = gif(streifen, dauern, hoehe=streifen.height // len(dauern))
     return Response(_ablaeufe[marke], media_type="image/gif", headers=kopf)
 
 
@@ -212,7 +261,7 @@ def folien_setzen(folien: Annotated[list[Folie], Field(max_length=40)]):
             a = e["ansicht"]
             if a not in GALERIE and not (a[:6] == "datei:" and (divoom.DATEI.match(a[6:]) or idm_galerie.DATEI.match(a[6:]))) and not re.match(r"^uhr:\d{1,7}$", a):
                 raise HTTPException(422, "Unbekanntes Divoom-Bild")
-            if nr.get() == 2 and nur_pixoo(e):
+            if nr.get() > 1 and nur_pixoo(e):
                 raise HTTPException(422, "Das kann nur der Divoom anzeigen")
         elif e["ansicht"] not in ANSICHTEN[f.typ]:
             e["ansicht"] = ANSICHTEN[f.typ][0]
@@ -261,8 +310,8 @@ def geraet(g: Geraet):
 def ort_setzen(o: Ort):
     """Ein Ort fuer alle Wetter- und Warnfolien auf beiden Bildschirmen"""
     sp.daten["ort"] = o.model_dump()
-    for wo in (sp.daten, sp.daten["zwei"]):
-        for f in wo["folien"] if wo else ():
+    for wo in sp.alle_folien():
+        for f in wo["folien"]:
             if f["typ"] in MIT_ORT:
                 f["ort"] = dict(sp.daten["ort"])
     sp.sichern()
@@ -324,9 +373,8 @@ def medium_gif(mid: str):
 @app.delete("/api/medien/{mid}")
 def medium_weg(mid: str):
     sp.daten["medien"].remove(_finde(sp.daten["medien"], mid))
-    for wo in (sp.daten, sp.daten["zwei"]):
-        if wo:
-            wo["folien"] = [f for f in wo["folien"] if not (f["typ"] == "bild" and f["ansicht"] == mid)]
+    for wo in sp.alle_folien():
+        wo["folien"] = [f for f in wo["folien"] if not (f["typ"] == "bild" and f["ansicht"] == mid)]
     sp.sichern()
     schau.medien.weg(mid)
     return sp.oeffentlich(nr.get())
@@ -506,6 +554,7 @@ async def zwei_holen(stand: int = -1, bild: int = -1, ble: bool = True, fehler: 
     """Der ESP32 fragt hier staendig nach. Die Antwort kommt erst, wenn sich etwas aendert."""
     if not sp.daten["zwei"]:
         sp.zwei_anlegen()
+        _gemeinsame_folien()
         schau.neu_laden()
     kopf, daten = await zwei.holen(stand, bild, ble, fehler)
     return Response(json.dumps({**kopf, "programm": _esp_dateien()}).encode() + b"\n" + daten, media_type="application/octet-stream")
@@ -523,11 +572,32 @@ def zwei_programm(name: Literal["board.py", "idm.py"]):
     return Response((ESP / name).read_bytes(), media_type="application/octet-stream")
 
 
+class Zusammenspiel(BaseModel):
+    modus: Literal["getrennt", "gleich", "leinwand"]
+    anordnung: Literal["rechts", "links", "oben", "unten"]
+    art: Literal["gleich", "leinwand"] | None = None    # was beim Einschalten kommt
+
+
+@app.put("/api/zusammen")
+def zusammen_setzen(z: Zusammenspiel):
+    if not sp.daten["zwei"]:
+        raise HTTPException(409, "Dafür braucht es zwei Bildschirme")
+    neu = sp.daten["zusammen"]
+    neu.update({k: v for k, v in z.model_dump().items() if v})
+    if z.modus != "getrennt":
+        neu["art"] = z.modus
+    _gemeinsame_folien()
+    sp.sichern()
+    schau.neu_laden()
+    return sp.oeffentlich(nr.get())
+
+
 @app.delete("/api/zwei", status_code=204)
 def zwei_weg():
     if zwei.verbunden:
         raise HTTPException(409, "Zieh zuerst den Stecker vom ESP32, sonst meldet er sich gleich wieder an.")
     sp.daten["zwei"] = None
+    sp.daten["zusammen"]["modus"] = "getrennt"
     sp.sichern()
 
 

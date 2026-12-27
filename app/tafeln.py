@@ -56,26 +56,34 @@ def _wortbild(t: str, s: int) -> Image.Image:
     return g.resize((g.width * s, g.height * s), Image.Resampling.NEAREST)
 
 
-def uhr_worte(t: datetime) -> Image.Image:
-    """Auf die Minute genau: sechzehn Uhr zweiundvierzig"""
+def _worte(zeilen: list, tag: str) -> Image.Image:
+    """zeilen: [(Wort, Farbe)]. Darunter steht der Wochentag, falls noch Platz ist."""
     f = Flaeche()
-    stunde = ["ein"] if t.hour == 1 else zahlwort(t.hour)
-    zeilen = [(w, bild.zahl(WEISS)) for w in stunde] + [("Uhr", bild.schrift(GRAU))]
-    if t.minute:
-        zeilen += [(w, bild.zahl(TUERKIS) if not bild.WAHL.get()[1] else bild.schrift(WEISS)) for w in zahlwort(t.minute)]
     teile = [(_wortbild(w, 1 if w == "Uhr" or breite(w) > 31 else 2), c) for w, c in zeilen]
     hoehe = sum(g.height for g, _ in teile)
-    tag = hoehe + 2 * len(teile) <= 52           # fuer den Wochentag bleibt nicht immer Platz
-    platz = 54 if tag else 64
+    mit_tag = hoehe + 2 * len(teile) <= 52
+    platz = 54 if mit_tag else 64
     luecke = max(1, min(5, (platz - 2 - hoehe) // max(1, len(teile) - 1)))
     y = (platz - hoehe - luecke * (len(teile) - 1)) // 2
     for g, farbe in teile:
         x = 32 - g.width // 2
         f.bild.paste(farbe, (x, y, x + g.width, y + g.height), g)
         y += g.height + luecke
-    if tag:
-        f.text(32, 57, TAGE_LANG[t.weekday()], GRAU, mitte=True)
+    if mit_tag:
+        f.text(32, 57, tag, GRAU, mitte=True)
     return f.bild
+
+
+def _wortzeilen(t: datetime) -> tuple[list, list]:
+    stunde = [(w, bild.zahl(WEISS)) for w in (["ein"] if t.hour == 1 else zahlwort(t.hour))] + [("Uhr", bild.schrift(GRAU))]
+    farbe = bild.schrift(WEISS) if bild.WAHL.get()[1] else bild.zahl(TUERKIS)
+    return stunde, [(w, farbe) for w in zahlwort(t.minute)] if t.minute else []
+
+
+def uhr_worte(t: datetime) -> Image.Image:
+    """Auf die Minute genau: sechzehn Uhr zweiundvierzig"""
+    stunde, minute = _wortzeilen(t)
+    return _worte(stunde + minute, TAGE_LANG[t.weekday()])
 
 
 def uhr_wetter(t: datetime, daten: dict | None, phase: int = symbole.STAND) -> Image.Image:
