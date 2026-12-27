@@ -246,6 +246,25 @@ class Schau:
         finally:
             bild.WAHL.reset(marke)
 
+    def ablauf(self, f: dict) -> tuple[Image.Image, list[int]]:
+        """Alles, was die Folie nacheinander zeigt, als Streifen mit der Dauer jedes Bildes"""
+        seiten, dauern = self.bauen(f)[0][:8], []
+        if f["typ"] == "bild" and (m := self.medium(f)):
+            tempo = m["tempo"]
+        elif f["ansicht"].startswith("datei:") and (v := self.vorschau.fertig(f["ansicht"][6:])):
+            tempo = v[1]
+        else:
+            tempo = symbole.TEMPO
+        for s in seiten:
+            n = s.height // 64
+            dauern += [max(20, tempo)] * n if n > 1 else [2500]
+        aus = Image.new("RGB", (64, 64 * len(dauern)))
+        y = 0
+        for s in seiten:
+            aus.paste(s, (0, y))
+            y += s.height
+        return aus, dauern
+
     def _naechster(self, t) -> dict | None:
         """Der naechste Termin, der noch nicht angefangen hat"""
         return min((x for e in self.termine.values() for x in e["liste"] if x["start"] > t), key=lambda x: (x["start"], x["ganztag"], x["titel"]), default=None)

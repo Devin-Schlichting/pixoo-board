@@ -12,7 +12,7 @@ from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
 from .schau import PEGEL, Schau, in_nacht, jetzt, mit_wetter
 from .speicher import Speicher, neue_id, nur_pixoo
-from .zwei import Zwei
+from .zwei import Zwei, gif
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -180,6 +180,24 @@ def folien_bild(fid: str):
     # Bei bewegten Symbolen die Phase nehmen, die als Standbild am besten aussieht
     y = 64 * symbole.STAND if f["typ"] not in ("bild", "divoom") and seite.height > 64 else 0
     return _png(seite.crop((0, y, 64, y + 64)))
+
+
+_ablaeufe = {}   # Pruefsumme -> fertiges GIF
+
+
+@app.get("/api/folien/{fid}/bild.gif")
+def folien_ablauf(fid: str, anfrage: Request):
+    """Bewegte Vorschau. Die Website fragt oft nach, neu gebaut wird nur, wenn sich etwas geaendert hat."""
+    streifen, dauern = S().ablauf(_finde(D()["folien"], fid))
+    marke = f'"{binascii.crc32(streifen.tobytes()):08x}{binascii.crc32(repr(dauern).encode()):08x}"'
+    kopf = {"ETag": marke, "Cache-Control": "no-cache"}
+    if anfrage.headers.get("if-none-match") == marke:
+        return Response(status_code=304, headers=kopf)
+    if marke not in _ablaeufe:
+        if len(_ablaeufe) > 80:
+            _ablaeufe.clear()
+        _ablaeufe[marke] = gif(streifen, dauern)
+    return Response(_ablaeufe[marke], media_type="image/gif", headers=kopf)
 
 
 @app.put("/api/folien")

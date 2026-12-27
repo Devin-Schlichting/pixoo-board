@@ -851,8 +851,25 @@ def test_neue_folien(tmp_path, monkeypatch):
     assert farben(f("wetter", "jetzt", farbe_zahl="rosa")) != farben(f("wetter", "jetzt"))     # auch aus dem Zwischenspeicher richtig
     assert s.bauen(f("countdown", "eigen", datum="2020-01-01"))[1] and not s.bauen(f("countdown", "eigen", name="Urlaub", datum="2027-02-11"))[1]
     assert sm.mit_wetter(f("uhr", "wetter")) and not sm.mit_wetter(f("uhr"))
-    assert all((Path(m.__file__).parent / "static" / "vorlagen" / (x + ".png")).exists() for x in ("uhr", "jahr", "warnung", "pegel-latte", "countdown-feiertag"))
+    assert all((Path(m.__file__).parent / "static" / "vorlagen" / (x + ".gif")).exists() for x in ("uhr", "jahr", "warnung", "pegel-latte", "countdown-feiertag"))
     assert [" ".join(tafeln.zahlwort(n)) for n in (0, 1, 16, 20, 21, 42, 57)] == ["null", "eins", "sechzehn", "zwanzig", "einund zwanzig", "zweiund vierzig", "siebenund fünfzig"]
     for n in range(1440):      # jede Minute passt aufs Bild, nichts stoesst am Rand an
         b = tafeln.uhr_worte(t0.replace(hour=n // 60, minute=n % 60)).getbbox()
         assert b[0] >= 0 and b[2] <= 64 and b[3] <= 64
+
+
+def test_bewegte_vorschau(tmp_path):
+    import importlib, io
+    from PIL import Image
+    from fastapi.testclient import TestClient
+    os.environ["DATEN"] = str(tmp_path); sys.modules.pop("app.main", None); m = importlib.import_module("app.main")
+    with TestClient(m.app) as c:
+        mid = c.post("/api/medien?name=a", content=_gif(5, 100), headers={"content-type": "application/octet-stream"}).json()["medien"][0]["id"]
+        l = c.put("/api/folien", json=[{"typ": "uhr", "ansicht": "gross"}, {"typ": "countdown", "ansicht": "silvester"}, {"typ": "bild", "ansicht": mid}, {"typ": "kalender", "ansicht": "zwei"}]).json()["folien"]
+        c.post("/api/testeintraege"); time_ = __import__("time"); time_.sleep(1)
+        r = [c.get(f"/api/folien/{f['id']}/bild.gif") for f in l]
+        n = [getattr(Image.open(io.BytesIO(x.content)), "n_frames", 1) for x in r]
+        assert n[0] == 1 and n[1] == 9 and n[2] == 5 and n[3] >= 2, n              # Kalender: alle Seiten nacheinander
+        assert Image.open(io.BytesIO(r[2].content)).info["duration"] == 100
+        assert c.get(f"/api/folien/{l[1]['id']}/bild.gif", headers={"if-none-match": r[1].headers["etag"]}).status_code == 304
+        assert c.get("/api/folien/weg/bild.gif").status_code == 404

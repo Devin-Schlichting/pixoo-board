@@ -141,11 +141,22 @@ async function status() {
   setTimeout(status, 1000);
 }
 function minis() {
-  document.querySelectorAll("#folien .mini img").forEach(i => { i.src = miniBild(i.closest("li").dataset.id); });
+  document.querySelectorAll("#folien .mini img").forEach(async img => {
+    const id = img.closest("li").dataset.id;
+    try {
+      const r = await fetch(mitSchirm(`/api/folien/${id}/bild.${ruhig.matches ? "png" : "gif"}`, schirm)), marke = r.headers.get("etag"), alt = filme[id];
+      // Nur bei einem neuen Bild tauschen, sonst faengt die Bewegung staendig von vorn an
+      if (!r.ok || marke && alt?.marke === marke) return;
+      const url = URL.createObjectURL(await r.blob());
+      filme[id] = {marke, url}; img.src = url;
+      if (alt) setTimeout(() => URL.revokeObjectURL(alt.url), 3000);
+    } catch { /* beim naechsten Mal */ }
+  });
 }
-const miniBild = id => mitSchirm(`/api/folien/${id}/bild.png?${Date.now()}`, schirm);
+const filme = {}, ruhig = matchMedia("(prefers-reduced-motion: reduce)");   // Folien-ID -> bewegte Vorschau
 
 // ---------- Folien ----------
+const LEER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const offen = new Set();   // aufgeklappte Folien
 const speichereFolien = async (n = schirm) => {
   try { Z[n] = await api("PUT", "folien", Z[n].folien, n); }
@@ -228,7 +239,7 @@ function zeigeFolien() {
       el("div", {className: "vorn"},
         el("button", {className: "griff", title: "Ziehen zum Verschieben", "aria-label": `${name} verschieben, Platz ${i + 1} von ${F().length}. Pfeiltasten hoch und runter.`,
           onpointerdown: e => ziehen(e, li), onkeydown: e => { const um = {ArrowUp: -1, ArrowDown: 1}[e.key]; if (um && !zieht) { e.preventDefault(); schiebe(f.id, um); } }}),
-        el("button", {className: "mini", title: "Jetzt zeigen", "aria-label": name + " jetzt zeigen", onclick: versuche(() => api("POST", `folien/${f.id}/zeigen`, null, schirm))}, el("img", {alt: "", draggable: false, src: miniBild(f.id)})),
+        el("button", {className: "mini", title: "Jetzt zeigen", "aria-label": name + " jetzt zeigen", onclick: versuche(() => api("POST", `folien/${f.id}/zeigen`, null, schirm))}, el("img", {alt: "", draggable: false, src: filme[f.id]?.url ?? LEER})),
         el("div", {className: "text"}, el("b", {}, name), el("span", {}, kurzinfo(f))),
         el("button", {className: "still", "aria-expanded": String(auf), "aria-controls": "felder-" + f.id, "aria-label": name + " ändern", onclick: e => {
           const jetzt = !offen.has(f.id); jetzt ? offen.add(f.id) : offen.delete(f.id);
@@ -240,13 +251,14 @@ function zeigeFolien() {
   }));
   if (!F().length) $("#folien").append(el("li", {className: "leise"}, "Noch keine Folien. Solange läuft die Uhr."));
   if (S[schirm]) zeigeStand();
+  if (ort === "bildschirme") minis();
 }
 const bunt = f => !["bild", "divoom", "warnung"].includes(f.typ);
 $("#kacheln").append(...Object.entries(REGAL).flatMap(([gruppe, liste]) => [el("h3", {}, gruppe), el("div", {className: "kacheln"}, ...liste.map(([typ, ansicht, name]) => el("button", {type: "button", onclick: () => {
   $("#b-neu").click();
   F().push({id: "", typ, aktiv: true, dauer: 10, ansicht, ort: null, leer_ueberspringen: ["warnung", "countdown"].includes(typ) || ansicht === "naechster", ...neueFarben()});
   speichereFolien().then(() => { const id = F().at(-1)?.id; if (id) { offen.add(id); zeigeFolien(); $("#folien").lastElementChild.scrollIntoView({block: "nearest"}); } });
-}}, el("img", {src: `vorlagen/${typ}${ansicht && "-" + ansicht}.png`, alt: "", loading: "lazy"}), name ?? ANSICHT[typ][ansicht])))]),
+}}, el("img", {src: `vorlagen/${typ}${ansicht && "-" + ansicht}.gif`, alt: "", loading: "lazy"}), name ?? ANSICHT[typ][ansicht])))]),
   el("button", {type: "button", className: "still", onclick: () => { $("#b-neu").click(); geh("galerie"); }}, "Oder ein Bild aus der Galerie nehmen"));
 // Haben alle Folien dieselben Farben, bekommt eine neue sie auch
 function neueFarben() {

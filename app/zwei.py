@@ -8,7 +8,7 @@ MIN_HELL = 5         # dunkler geht das Geraet nicht (am echten ausprobiert), da
 STILL = WARTEN + 20  # danach gilt der ESP32 als weg
 
 
-def gif(streifen: Image.Image, tempo: int, anteil: float = 1) -> bytes:
+def gif(streifen: Image.Image, tempo: int | list[int], anteil: float = 1) -> bytes:
     """Alle Bilder in ein GIF. Eine gemeinsame Farbtafel, damit nichts flackert."""
     if anteil < 1:
         streifen = streifen.point([round(v * anteil) for v in range(256)] * 3)
@@ -20,7 +20,7 @@ def gif(streifen: Image.Image, tempo: int, anteil: float = 1) -> bytes:
         p = streifen.quantize(256, dither=Image.Dither.NONE)
     bilder = [p.crop((0, y, 64, y + 64)) for y in range(0, p.height, 64)]
     b = io.BytesIO()
-    bilder[0].save(b, "GIF", save_all=True, append_images=bilder[1:], duration=max(20, tempo or 1000), loop=0, disposal=1, optimize=False)
+    bilder[0].save(b, "GIF", save_all=True, append_images=bilder[1:], duration=tempo if isinstance(tempo, list) else max(20, tempo or 1000), loop=0, disposal=1, optimize=False)
     return b.getvalue()
 
 
