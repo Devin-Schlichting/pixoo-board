@@ -493,6 +493,7 @@ function geh(n, merken = true) {
   document.querySelectorAll("nav button").forEach(b => b.dataset.ort === n ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   for (const o of ORTE) $("#o-" + o).hidden = o !== n;
   $("#regal").hidden = n !== "bildschirme";
+  document.body.dataset.ort = n;
   if (merken) try { history.replaceState(null, "", "#" + n); } catch { /* egal */ }
   if (n === "bildschirme") minis();
   if (n === "galerie") zeigeGalerie();
