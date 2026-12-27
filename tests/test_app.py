@@ -1040,3 +1040,13 @@ def test_warnkarte(tmp_path, monkeypatch):
     leer = True; s.karten[ort]["versuch"] = 0
     asyncio.run(s._karten_holen()); assert s.karten[ort]["daten"] and s.karten[ort]["fehler"]
     assert wetter._boe({"event": "STURMBÖEN", "description": "zwischen 70 km/h (20 m/s, 38 kn, Bft 8) und 85 km/h (24 m/s)"}) == 85 and wetter._boe({"event": "FROST", "description": "99 km/h"}) == 0
+
+
+def test_website_wird_nach_update_neu_geladen():
+    from fastapi.testclient import TestClient
+    from app import main as m, update
+    c = TestClient(m.app)
+    for pfad in ("/", "/index.html"):
+        r = c.get(pfad); assert r.status_code == 200 and f'app.js?v={update.VERSION}"' in r.text and f'stil.css?v={update.VERSION}"' in r.text and r.headers["cache-control"] == "no-cache"
+    r = c.get("/app.js?v=1"); assert r.headers["cache-control"] == "no-cache"
+    assert c.get("/app.js", headers={"if-none-match": r.headers["etag"]}).status_code == 304

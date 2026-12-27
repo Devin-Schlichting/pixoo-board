@@ -622,4 +622,25 @@ async def update_einspielen(anfrage: Request):
     return {}
 
 
-app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
+class Website(StaticFiles):
+    """Browser sollen immer nachfragen, ob es etwas Neues gibt. Sonst laeuft nach einem Update die alte Website weiter."""
+    def file_response(self, *a, **k):
+        r = super().file_response(*a, **k)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+STATISCH = Path(__file__).parent / "static"
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/index.html", include_in_schema=False)
+def startseite():
+    """Mit der Versionsnummer in den Adressen holt sich auch ein Browser mit alten Dateien die neuen."""
+    seite = (STATISCH / "index.html").read_text(encoding="utf-8")
+    for n in ("stil.css", "app.js"):
+        seite = seite.replace(f'"{n}"', f'"{n}?v={update.VERSION}"')
+    return Response(seite, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/", Website(directory=STATISCH, html=True))

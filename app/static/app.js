@@ -5,12 +5,12 @@ const BEREICHE = {empfohlen: "Empfohlene Bilder", favoriten: "Meine Favoriten", 
 const ANSICHT = {
   uhr: {"": "Digital", zeiger: "Zeiger", worte: "In Worten", wetter: "Mit Wetter", gross: "Groß"},
   wetter: {jetzt: "Heute", tage: "3 Tage", stunden: "Stündlich", wind: "Wind"}, himmel: {sonne: "Sonne", mond: "Mond"},
-  warnung: {"": "Warnung", karte: "Deutschlandkarte", umgebung: "Karte der Umgebung", karten: "Beide Karten", zeit: "Böen und Zeitstrahl", countdown: "Countdown", karte_countdown: "Deutschlandkarte und Countdown"},
+  warnung: {"": "Warnung", karte: "Deutschlandkarte", umgebung: "Karte der Umgebung", karten: "Beide Karten", zeit: "Details und Zeitstrahl", countdown: "Countdown", karte_countdown: "Deutschlandkarte und Countdown"},
   kalender: {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche", naechster: "Nächster Termin", monat: "Monat"},
   countdown: {feiertag: "Nächster Feiertag", weihnachten: "Weihnachten", silvester: "Silvester", ostern: "Ostern", wochenende: "Wochenende", eigen: "Eigenes Datum"}, jahr: {},
   pegel: {brake: "Kurve", countdown: "Countdown", latte: "Pegellatte"}};
 // Was "Folie hinzufuegen" anbietet: [Typ, Ansicht, Name, falls er vom Namen der Ansicht abweicht]
-const LEINWAND = {warnung: {"": "Warnung und Deutschlandkarte", umgebung: "Warnung und Umgebung", karten: "Beide Karten", zeit: "Umgebung, Böen und Zeitstrahl", karte: "Deutschlandkarte, Böen und Zeitstrahl", countdown: "Warnung und Countdown", karte_countdown: "Deutschlandkarte und Countdown"},
+const LEINWAND = {warnung: {"": "Warnung und Deutschlandkarte", umgebung: "Warnung und Umgebung", karten: "Beide Karten", zeit: "Umgebung, Details und Zeitstrahl", karte: "Deutschlandkarte, Details und Zeitstrahl", countdown: "Warnung und Countdown", karte_countdown: "Deutschlandkarte und Countdown"},
   wetter: {jetzt: "Heute und 3 Tage", tage: "6 Tage", stunden: "Jetzt und stündlich", wind: "Wind und stündlich"}, himmel: {sonne: "Sonne und Mond", mond: "Mond und Sonne"},
   kalender: {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche und heute", naechster: "Nächster Termin und heute", monat: "Monat und heute"}};
 const ansichten = f => (schirm === 3 && art() === "leinwand" && LEINWAND[f.typ]) || ANSICHT[f.typ] || {};
@@ -151,6 +151,7 @@ function zeigeStand() {
     setze($(".fehler", li), s.wetter[f.id]); setze($(".quelle", li), s.wetterquelle[f.id]);
   });
 }
+let programm;   // Version, mit der diese Seite geladen wurde
 const setze = (p, t) => { if (p) { p.hidden = !t; if (p.textContent !== (t || "")) p.textContent = t || ""; } };
 async function status() {
   try {
@@ -158,6 +159,9 @@ async function status() {
     if (eins.schirme > 1) neu[2] = await api("GET", "status", null, 2);
     if (Z[3] && eins.schirme > 1) neu[3] = await api("GET", "status", null, 3);
     // Wurde auf einem anderen Geraet etwas geaendert? Nicht mitten in eine Eingabe hinein neu laden.
+    // Neue Version eingespielt, vielleicht von einem anderen Geraet aus: Website frisch laden
+    programm ??= eins.programm;
+    if (eins.programm !== programm && !zieht && !document.activeElement?.matches("input,select")) return location.reload();
     const anders = eins.schirme !== Z[1].schirme.length;
     if (anders || eins.stand > Z[1].stand && !zieht && !document.activeElement?.matches("input,select")) { await ladeAlles(); if (Z[3]) neu[3] ??= await api("GET", "status", null, 3); S = neu; zeigeAlles(); }
     S = neu;
