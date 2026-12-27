@@ -103,4 +103,4 @@ python -m pytest tests     # braucht Port 80 für den simulierten Pixoo
 
 ## Beide Bildschirme zusammen
 
-Mit zwei Bildschirmen gibt es unter „Bildschirme“ drei Möglichkeiten: **Getrennt**, **Beide gleich** und **Leinwand** (ein Bild mit 128x64 Pixeln über beide, übereinander 64x128). Wie sie stehen, ziehst du unter „Einstellungen“ zurecht. Der Divoom wartet beim Wechsel, bis das Bild per Bluetooth beim iDotMatrix angekommen ist.
+Mit zwei Bildschirmen gibt es den Bereich „Zusammen“ mit eigenen Folien. Eingeschaltet zeigen sie **Beide gleich** oder eine **Große Leinwand** (ein Bild mit 128x64 Pixeln über beide, übereinander 64x128), ausgeschaltet laufen wieder die Folien der einzelnen Bildschirme. Wie sie stehen, ziehst du dort unter „Anordnung“ zurecht. Der Divoom wartet beim Wechsel, bis das Bild per Bluetooth beim iDotMatrix angekommen ist.
