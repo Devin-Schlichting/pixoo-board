@@ -3,17 +3,12 @@ const $ = (s, w = document) => w.querySelector(s);
 const NAMEN = {wetter: "Wetter", kalender: "Kalender", uhr: "Uhr", warnung: "Unwetter", pegel: "Weser", bild: "Bild", divoom: "Divoom"};
 const BEREICHE = {empfohlen: "Empfohlene Bilder", favoriten: "Meine Favoriten", abos: "Meine Abos", album: "Mein Album"};
 const ANSICHT = {wetter: {jetzt: "Heute", tage: "3 Tage"}, kalender: {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche"}, uhr: {}, warnung: {}, pegel: {brake: ""}};
-const LEINWAND = {wetter: {jetzt: "Heute und 3 Tage", tage: "6 Tage"}, kalender: {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche und heute"}};
 const ORTE = ["bildschirme", "galerie", "termine", "einstellungen"];
-// Z[n] = Einstellungen, S[n] = aktueller Zustand von Bildschirm n (1 = Divoom, 2 = iDotMatrix, 3 = beide zusammen)
+// Z[n] = Einstellungen, S[n] = aktueller Zustand von Bildschirm n (1 = Divoom, 2 = iDotMatrix)
 let Z = {}, S = {}, schirm = 1, ort = "bildschirme", tick = 0, zieht = false;
 const F = () => Z[schirm].folien;
 const schirme = () => Z[1].schirme.map((_, i) => i + 1);
-const modus = () => Z[1].zusammen.modus, anordnung = () => Z[1].zusammen.anordnung, hoch = () => ["oben", "unten"].includes(anordnung());
-const einzeln = n => n === 3 ? [1, 2] : [n];   // die echten Geraete hinter einer Auswahl
-// Von links nach rechts oder von oben nach unten, so wie sie stehen
-const reihenfolge = () => ["links", "oben"].includes(anordnung()) ? schirme().reverse() : schirme();
-const schirmName = n => n === 3 ? "beide" : Z[1].schirme[n - 1] || (n === 1 ? "Divoom" : "iDotMatrix");
+const schirmName = n => Z[1].schirme[n - 1] || (n === 1 ? "Divoom" : "iDotMatrix");
 
 // Element bauen; Texte immer als Text, nie als HTML
 function el(name, attr = {}, ...kinder) {
@@ -50,10 +45,8 @@ async function mitKnopf(knopf, text, f) {
 async function ladeAlles() {
   const eins = await api("GET", "zustand"), neu = {1: eins};
   if (eins.schirme.length > 1) neu[2] = await api("GET", "zustand", null, 2);
-  if (eins.zusammen.modus !== "getrennt") neu[3] = await api("GET", "zustand", null, 3);
-  Z = neu; if (neu[3]) schirm = 3; else if (!Z[schirm] || schirm === 3) schirm = gemerkt();
+  Z = neu; if (!Z[schirm]) schirm = 1;
 }
-const gemerkt = () => { try { return Z[2] && localStorage.getItem("schirm") === "2" ? 2 : 1; } catch { return 1; } };
 // Nach Aenderungen, die beide Bildschirme betreffen
 const allesNeu = async () => { await ladeAlles(); zeigeAlles(); };
 
@@ -76,25 +69,14 @@ class Geraet {
     clearInterval(this.lauf); this.bild = bild; this.nr = 0; this.male();
     if (bild.height > 64) this.lauf = setInterval(() => { this.nr = (this.nr + 1) % (this.bild.height / 64); this.male(); }, Math.max(40, s.tempo));
   }
-  male() { for (const c of [this.leinwand, spiegel[this.n]]) c.getContext("2d").drawImage(this.bild, 0, -64 * this.nr); }
+  male() { this.leinwand.getContext("2d").drawImage(this.bild, 0, -64 * this.nr); }
 }
 let geraete = {};
 function zeigeRegal() {
   for (const n of schirme()) geraete[n] ??= new Geraet(n);
-  document.body.dataset.modus = modus(); document.body.classList.toggle("hoch", hoch());
   for (const n in geraete) if (!Z[n]) { clearInterval(geraete[n].lauf); delete geraete[n]; }
-  const soll = reihenfolge().map(n => geraete[n].knopf);
-  if (soll.some((k, i) => $("#geraete").children[i] !== k) || $("#geraete").children.length !== soll.length) $("#geraete").replaceChildren(...soll);
-  for (const n of schirme()) geraete[n].knopf.disabled = schirm === 3;
-  $("#schilder").replaceChildren(...reihenfolge().map(n => schirm === 3 ? el("span", {}, schirmName(n)) : el("button", {type: "button", "aria-pressed": String(n === schirm), onclick: () => waehle(n)}, schirmName(n))));
-  $("#zusammen").hidden = !Z[2];
-  $("#modi").replaceChildren(...Object.entries(MODI).map(([k, v]) => el("button", {type: "button", className: "pille", "aria-pressed": String(k === modus()), onclick: versuche(() => zusammen({modus: k}))}, v)));
-}
-const MODI = {getrennt: "Getrennt", gleich: "Beide gleich", leinwand: "Leinwand"};
-async function zusammen(w) {
-  await api("PUT", "zusammen", {...Z[1].zusammen, ...w}); offen.clear();
-  await ladeAlles(); for (const n in Z) S[n] = await api("GET", "status", null, +n);
-  zeigeAlles(); minis();
+  if ($("#geraete").children.length !== schirme().length) $("#geraete").replaceChildren(...schirme().map(n => geraete[n].knopf));
+  $("#schilder").replaceChildren(...schirme().map(n => el("button", {type: "button", "aria-pressed": String(n === schirm), onclick: () => waehle(n)}, schirmName(n))));
 }
 function waehle(n) {
   schirm = n; offen.clear(); $("#auswahl").hidden = true; $("#b-neu").setAttribute("aria-expanded", false);
@@ -132,10 +114,9 @@ async function status() {
   try {
     const eins = await api("GET", "status"), neu = {1: eins};
     if (eins.schirme > 1) neu[2] = await api("GET", "status", null, 2);
-    if (Z[3] && eins.schirme > 1) neu[3] = await api("GET", "status", null, 3);
     // Wurde auf einem anderen Geraet etwas geaendert? Nicht mitten in eine Eingabe hinein neu laden.
     const anders = eins.schirme !== Z[1].schirme.length;
-    if (anders || eins.stand > Z[1].stand && !zieht && !document.activeElement?.matches("input,select")) { await ladeAlles(); if (Z[3]) neu[3] ??= await api("GET", "status", null, 3); S = neu; zeigeAlles(); }
+    if (anders || eins.stand > Z[1].stand && !zieht && !document.activeElement?.matches("input,select")) { await ladeAlles(); S = neu; zeigeAlles(); }
     S = neu;
     await Promise.all(schirme().map(n => S[n] && geraete[n]?.zeichne(S[n])));
     zeigeStand();
@@ -159,7 +140,7 @@ const speichereFolien = async (n = schirm) => {
   catch (e) { melde(e.message); Z[n] = await api("GET", "zustand", null, n); }
   finally { if (n === schirm) zeigeFolien(); }
 };
-const kurzinfo = f => !f.aktiv ? "Ausgeschaltet" : [((modus() === "leinwand" && LEINWAND[f.typ]) || ANSICHT[f.typ])?.[f.ansicht], f.typ === "warnung" && f.leer_ueberspringen ? "Nur bei Warnung" : "", f.dauer + " Sek."].filter(Boolean).join(", ");
+const kurzinfo = f => !f.aktiv ? "Ausgeschaltet" : [ANSICHT[f.typ]?.[f.ansicht], f.typ === "warnung" && f.leer_ueberspringen ? "Nur bei Warnung" : "", f.dauer + " Sek."].filter(Boolean).join(", ");
 function schiebe(id, um) {
   const i = F().findIndex(f => f.id === id), neu = i + um;
   if (neu < 0 || neu >= F().length) return;
@@ -215,15 +196,14 @@ function ziehen(e, li) {
 }
 const schalter = (an, text, beiWechsel, klasse = "schalten") => el("label", {className: klasse}, el("input", {type: "checkbox", checked: an, onchange: e => beiWechsel(e.target.checked)}), el("span", {}, text));
 function zeigeFolien() {
-  $("#laeuft").textContent = schirm === 3 ? modus() === "gleich" ? "Das läuft auf beiden" : "Das läuft auf der Leinwand" : schirme().length > 1 ? `Das läuft auf „${schirmName(schirm)}“` : "Das läuft gerade";
+  $("#laeuft").textContent = schirme().length > 1 ? `Das läuft auf „${schirmName(schirm)}“` : "Das läuft gerade";
   $("#folien").replaceChildren(...F().map((f, i) => {
-    const name = titel(f), auf = offen.has(f.id), arten = Object.entries((modus() === "leinwand" && LEINWAND[f.typ]) || ANSICHT[f.typ] || {});
+    const name = titel(f), auf = offen.has(f.id), arten = Object.entries(ANSICHT[f.typ] ?? {});
     const felder = el("div", {className: "felder", id: "felder-" + f.id, hidden: !auf},
       el("label", {}, "Dauer in Sekunden", el("input", {type: "number", min: 3, max: 3600, value: f.dauer, onchange: e => { f.dauer = Math.min(3600, Math.max(3, Math.round(+e.target.value) || 10)); speichereFolien(); }})),
       arten.length > 1 ? el("label", {}, "Zeigt", el("select", {onchange: e => { f.ansicht = e.target.value; speichereFolien(); }}, ...arten.map(([k, v]) => el("option", {value: k, selected: k === f.ansicht}, v)))) : null,
       el("button", {className: "still rot", onclick: () => { F().splice(F().indexOf(f), 1); offen.delete(f.id); speichereFolien(); }}, "Entfernen"),
       f.typ === "wetter" ? schalter(f.ort_zeigen !== false, "Ortsname auf dem Bildschirm", an => { f.ort_zeigen = an; speichereFolien(); }) : null,
-      modus() === "leinwand" && (f.typ === "bild" || f.typ === "divoom") ? schalter(!!f.ueber_beide, "Über beide Bildschirme ziehen", an => { f.ueber_beide = an; speichereFolien(); }) : null,
       ["kalender", "warnung"].includes(f.typ) || f.typ === "bild" && f.ansicht === "alle" ? schalter(f.leer_ueberspringen, "Überspringen, wenn es nichts zu zeigen gibt", an => { f.leer_ueberspringen = an; speichereFolien(); }) : null,
       el("p", {className: "quelle leise", hidden: true}));
     const li = el("li", {className: f.aktiv ? "" : "aus", "data-id": f.id},
@@ -253,32 +233,24 @@ const klappe = (knopf, was) => { $(knopf).onclick = () => { const auf = $(was).h
 klappe("#b-neu", "#auswahl"); klappe("#b-kal", "#kal-neu");
 
 // ---------- Einstellungen des Bildschirms ----------
-const geraet = async (w, n = schirm) => {
-  for (const k of einzeln(n)) Z[k] = await api("PUT", "geraet", {...Z[k].pixoo, ...w}, k);
-  if (Z[3]) Z[3].pixoo = Z[1].pixoo;
-  zeigePult();
-};
-const hellZeigen = (w, id = "#hell") => { $(id).value = w; $(id + "-wert").textContent = w + " %"; $(id).style.setProperty("--anteil", w + "%"); };
+const geraet = async (w, n = schirm) => { Z[n] = await api("PUT", "geraet", {...Z[n].pixoo, ...w}, n); zeigePult(); };
+const hellZeigen = w => { $("#hell").value = w; $("#hell-wert").textContent = w + " %"; $("#hell").style.setProperty("--anteil", w + "%"); };
 const nachtZeigen = w => { $("#nacht-hell").value = w; $("#nacht-wert").textContent = +w ? w + " %" : "Aus"; $("#nacht-hell").style.setProperty("--anteil", w * 2 + "%"); };
 function zeigePult() {
   const p = Z[schirm].pixoo, n = p.nacht;
-  $("#hell-text").textContent = schirm === 3 ? "Helligkeit " + schirmName(1) : "Helligkeit"; $("#hell2-box").hidden = schirm !== 3;
-  if (schirm === 3) { $("#hell2-text").textContent = "Helligkeit " + schirmName(2); hellZeigen(Z[2].pixoo.helligkeit, "#hell2"); }
   hellZeigen(p.helligkeit); $("#bewegt").checked = p.wetter_bewegt ?? true;
   $("#nacht-an").checked = n.aktiv; $("#nacht").hidden = !n.aktiv; $("#nacht-von").value = n.von; $("#nacht-bis").value = n.bis;
   nachtZeigen((n.art ?? "aus") === "aus" ? 0 : n.helligkeit ?? 1);
 }
 $("#hell").oninput = e => hellZeigen(e.target.value);
-$("#hell").onchange = versuche(e => geraet({helligkeit: +e.target.value}, schirm === 3 ? 1 : schirm));
-$("#hell2").oninput = e => hellZeigen(e.target.value, "#hell2");
-$("#hell2").onchange = versuche(e => geraet({helligkeit: +e.target.value}, 2));
+$("#hell").onchange = versuche(e => geraet({helligkeit: +e.target.value}));
 $("#bewegt").onchange = versuche(e => geraet({wetter_bewegt: e.target.checked}));
 $("#nacht-hell").oninput = e => nachtZeigen(e.target.value);
 for (const id of ["#nacht-an", "#nacht-von", "#nacht-bis", "#nacht-hell"]) $(id).onchange = versuche(() => {
   const w = +$("#nacht-hell").value;
   if ($("#nacht-von").value && $("#nacht-bis").value) return geraet({nacht: {aktiv: $("#nacht-an").checked, von: $("#nacht-von").value, bis: $("#nacht-bis").value, art: w ? "dunkel" : "aus", helligkeit: Math.max(1, w)}});
 });
-$("#b-pause").onclick = versuche(async () => { const pause = !S[schirm].pause; for (const n of einzeln(schirm)) await api("PUT", "pause", {pause}, n); });
+$("#b-pause").onclick = versuche(() => api("PUT", "pause", {pause: !S[schirm].pause}, schirm));
 $("#b-weiter").onclick = versuche(() => api("POST", "weiter", null, schirm));
 
 // ---------- Galerie ----------
@@ -287,13 +259,13 @@ const FILTER = {alle: "Alle", eigene: "Eigene", online: "Online", ziffer: "Ziffe
 /** Knoepfe, die ein Bild auf einen Bildschirm legen oder wieder wegnehmen */
 function ziele(typ, ansicht, name, nur) {
   const kasten = el("div", {className: "ziele"});
-  const male = () => kasten.replaceChildren(...(nur ?? (Z[3] ? [3] : schirme())).map(n => {
+  const male = () => kasten.replaceChildren(...(nur ?? schirme()).map(n => {
     const an = Z[n].folien.some(f => f.typ === typ && f.ansicht === ansicht), wo = nur ? name : schirmName(n);
-    return el("button", {type: "button", className: "pille", "aria-pressed": String(an), title: n === 3 ? an ? "Von beiden entfernen" : "Auf beiden zeigen" : an ? `Von „${schirmName(n)}“ entfernen` : `Auf „${schirmName(n)}“ zeigen`, onclick: async () => {
+    return el("button", {type: "button", className: "pille", "aria-pressed": String(an), title: an ? `Von „${schirmName(n)}“ entfernen` : `Auf „${schirmName(n)}“ zeigen`, onclick: async () => {
       if (an) Z[n].folien = Z[n].folien.filter(f => !(f.typ === typ && f.ansicht === ansicht));
-      else Z[n].folien.push({id: "", typ, aktiv: true, dauer: 10, ansicht, name: name.slice(0, 60), ort: null, leer_ueberspringen: ansicht === "alle", ueber_beide: typ === "bild"});
+      else Z[n].folien.push({id: "", typ, aktiv: true, dauer: 10, ansicht, name: name.slice(0, 60), ort: null, leer_ueberspringen: ansicht === "alle"});
       await speichereFolien(n); male();
-    }}, nur ? wo : n === 3 ? an ? "Auf beiden" : "+ Beide" : (an ? "Auf " : "+ ") + wo);
+    }}, nur ? wo : (an ? "Auf " : "+ ") + wo);
   }));
   male(); return kasten;
 }
@@ -303,10 +275,9 @@ const eigene = () => Z[1].medien.filter(m => m.name.toLowerCase().includes(wort.
     filter === "eigene" ? el("button", {className: "still rot", onclick: versuche(async () => { await api("DELETE", "medien/" + m.id); await allesNeu(); })}, "Löschen") : null));
 const online = b => karte(el("img", {src: "/api/divoom/bild.gif?datei=" + encodeURIComponent(b.datei), alt: "", loading: "lazy", onerror: e => e.target.replaceWith(el("div", {className: "ohne"}, "Keine Vorschau"))}),
   b.name, b.von ? "von " + b.von : "Online", ziele("divoom", "datei:" + b.datei, b.name));
-const stempel = () => JSON.stringify([Z[1].medien, Z[1].divoom, schirme().map(schirmName), modus()]);
 async function zeigeGalerie() {
-  gefuellt = stempel(); if (Z[3] && filter === "ziffer") filter = "alle";
-  $("#filter").replaceChildren(...Object.entries(FILTER).filter(([k]) => k !== "ziffer" || !Z[3]).map(([k, v]) => el("button", {type: "button", className: "pille", "aria-pressed": String(k === filter), onclick: () => { filter = k; zeigeGalerie(); }}, v)));
+  gefuellt = JSON.stringify([Z[1].medien, Z[1].divoom, schirme().map(schirmName)]);
+  $("#filter").replaceChildren(...Object.entries(FILTER).map(([k, v]) => el("button", {type: "button", className: "pille", "aria-pressed": String(k === filter), onclick: () => { filter = k; zeigeGalerie(); }}, v)));
   $("#g-online").hidden = filter !== "online" || !!wort; $("#g-eigene").hidden = filter !== "eigene"; $("#g-ziffer").hidden = filter !== "ziffer"; $("#bilder").hidden = filter === "ziffer";
   $("#d-mehr").hidden = true; seite = 0; lauf++;
   setze($("#g-hinweis"), "");
@@ -408,7 +379,6 @@ function zeigeEinstellungen() {
       el("input", {type: "checkbox", checked: Z[n].warnung[k], "aria-label": `${name} auf ${schirmName(n)}`, onchange: versuche(async e => {
         const {unwetter, leicht, flut} = {...Z[n].warnung, [k]: e.target.checked}; Z[n] = await api("PUT", "warnung", {unwetter, leicht, flut}, n);
       })})))]));
-  zeigeAnordnung();
   $("#ort").replaceChildren(ortFeld());
   const p = Z[1].pixoo, f = $("#f-eins").elements;
   f.name.value = schirmName(1); f.ip.value = p.ip; $("#anim").value = p.animation ?? "sofort";
@@ -435,49 +405,6 @@ function ortFeld() {
     }});
   return el("div", {className: "ortsuche", onfocusout: e => { if (!e.currentTarget.contains(e.relatedTarget)) zu(); }}, feld, liste);
 }
-// ---------- Anordnung: wie die Bildschirme stehen, zum Ziehen wie bei Windows ----------
-const PLATZ = {rechts: [1, 0], links: [-1, 0], unten: [0, 1], oben: [0, -1]};   // wo der zweite steht, vom ersten aus
-const WORT = {rechts: "rechts neben", links: "links neben", oben: "über", unten: "unter"}, GEGEN = {rechts: "links", links: "rechts", oben: "unten", unten: "oben"};
-const seiteAus = (x, y) => Math.abs(x) >= Math.abs(y) ? x < 0 ? "links" : "rechts" : y < 0 ? "oben" : "unten";
-const spiegel = {1: el("canvas", {width: 64, height: 64}), 2: el("canvas", {width: 64, height: 64})}, KANTE = [116, 134];
-function zeigeAnordnung() {
-  $("#anordnung").hidden = !Z[2]; if (!Z[2]) return;
-  const lage = {};
-  const lege = (wo, ausser) => {
-    const [x, y] = PLATZ[wo];
-    for (const [n, k] of [[1, -.5], [2, .5]]) if (n !== ausser) { lage[n] = [x * KANTE[0] * k, y * KANTE[1] * k]; stelle(n); }
-  };
-  const stelle = n => { tafeln[n].style.transform = `translate(-50%,-50%) translate(${lage[n][0]}px,${lage[n][1]}px)`; };
-  const speichere = async (wo, n) => {
-    lege(wo); sage(wo);
-    if (wo !== anordnung()) { await zusammen({anordnung: wo}); $(`#buehne [data-n="${n}"]`)?.focus({preventScroll: true}); }
-  };
-  const sage = wo => { $("#anordnung-text").textContent = `${schirmName(2)} steht ${WORT[wo]} ${schirmName(1)}.`; };
-  const tafeln = Object.fromEntries([1, 2].map(n => [n, el("button", {type: "button", className: "tafel", "data-n": n, "aria-label": `${schirmName(n)} verschieben, mit den Pfeiltasten auf eine andere Seite`,
-    onkeydown: e => {
-      const wo = {ArrowRight: "rechts", ArrowLeft: "links", ArrowUp: "oben", ArrowDown: "unten"}[e.key];
-      if (wo) { e.preventDefault(); versuche(speichere)(n === 2 ? wo : GEGEN[wo], n); }
-    },
-    onpointerdown: e => {
-      if (e.button || zieht) return;
-      e.preventDefault(); zieht = true;
-      const t = tafeln[n], anders = 3 - n, [sx, sy] = lage[n], x0 = e.clientX, y0 = e.clientY, r = $("#buehne").getBoundingClientRect(), rx = r.width / 2 - 55, ry = r.height / 2 - 66;
-      let wo = anordnung(); t.focus({preventScroll: true}); t.setPointerCapture(e.pointerId); t.classList.add("gezogen");
-      const bewegt = m => {
-        lage[n] = [Math.max(-rx, Math.min(rx, sx + m.clientX - x0)), Math.max(-ry, Math.min(ry, sy + m.clientY - y0))]; stelle(n);
-        const s = seiteAus(lage[n][0] - lage[anders][0], lage[n][1] - lage[anders][1]), neu = n === 2 ? s : GEGEN[s];
-        if (neu !== wo) { wo = neu; sage(wo); }
-      };
-      const ende = gilt => {
-        t.removeEventListener("pointermove", bewegt); t.removeEventListener("pointerup", los); t.removeEventListener("pointercancel", ab);
-        zieht = false; t.classList.remove("gezogen");
-        if (gilt) versuche(speichere)(wo, n); else { lege(anordnung()); sage(anordnung()); }
-      };
-      const los = () => ende(true), ab = () => ende(false);
-      t.addEventListener("pointermove", bewegt); t.addEventListener("pointerup", los); t.addEventListener("pointercancel", ab);
-    }}, spiegel[n], el("span", {}, schirmName(n)))]));
-  $("#buehne").replaceChildren(tafeln[1], tafeln[2]); lege(anordnung()); sage(anordnung());
-}
 const umbenannt = () => { zeigeAlles(); melde("Gespeichert"); };
 const nameAus = (f, n) => { const w = f.elements.name.value.trim(); return w === (n === 1 ? "Divoom" : "iDotMatrix") ? "" : w; };
 $("#f-eins").onsubmit = async e => {
@@ -486,7 +413,7 @@ $("#f-eins").onsubmit = async e => {
   catch { melde("Das ist keine IP-Adresse aus deinem Heimnetz. Beispiel: 192.168.178.50"); }
 };
 $("#f-zwei").onsubmit = versuche(async e => { e.preventDefault(); await geraet({name: nameAus(e.target, 2)}, 2); await ladeAlles(); umbenannt(); });
-$("#zwei-weg").onclick = versuche(async () => { await api("DELETE", "zwei"); schirm = 1; delete S[2]; delete S[3]; await allesNeu(); });
+$("#zwei-weg").onclick = versuche(async () => { await api("DELETE", "zwei"); schirm = 1; await allesNeu(); });
 $("#anim").onchange = versuche(e => geraet({animation: e.target.value}, 1));
 $("#b-suchen").onclick = e => mitKnopf(e.target, "Sucht", async () => {
   const g = await api("POST", "pixoo/suchen");
@@ -532,7 +459,7 @@ $("#up-los").onclick = async () => {
 function zeigeAlles() {
   zeigeRegal(); zeigeFolien(); zeigePult(); zeigeKalender(); zeigeEinstellungen();
   if (ort === "termine") zeigeTage();
-  if (ort === "galerie" && gefuellt !== stempel()) zeigeGalerie();
+  if (ort === "galerie" && gefuellt !== JSON.stringify([Z[1].medien, Z[1].divoom, schirme().map(schirmName)])) zeigeGalerie();
 }
 function geh(n, merken = true) {
   ort = n; scrollTo(0, 0);
@@ -545,14 +472,13 @@ function geh(n, merken = true) {
   if (n === "termine") zeigeTage();
   if (n === "einstellungen") sucheUpdate(false);
 }
-$("#b-anordnung").onclick = () => geh("einstellungen");
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => geh(b.dataset.ort));
 
 (async () => {
   try {
     await ladeAlles();
-    if (!Z[3]) schirm = gemerkt();
-    for (const n in Z) S[n] = await api("GET", "status", null, +n);
+    try { if (Z[2] && localStorage.getItem("schirm") === "2") schirm = 2; } catch { /* egal */ }
+    for (const n of schirme()) S[n] = await api("GET", "status", null, n);
   } catch (e) { melde(e.message); setTimeout(() => location.reload(), 4000); return; }
   const start = location.hash.slice(1);
   zeigeAlles(); geh(ORTE.includes(start) ? start : Z[1].pixoo.ip || Z[2] ? "bildschirme" : "einstellungen");

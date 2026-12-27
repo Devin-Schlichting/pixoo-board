@@ -33,7 +33,6 @@ class Schau:
         self.vorschau = haupt.vorschau if haupt else divoom.Vorschau(speicher.pfad.parent)
         self.vorschau_versuch = {}
         self.weitere = []     # Diashows weiterer Bildschirme
-        self.beide = None     # gemeinsame Diashow, die beide Bildschirme uebernehmen kann
         self.runde = {}       # Folien-ID -> wievieltes eigenes Bild (Ansicht "alle")
         self.art, self.tempo = ("bild",), 0
         self.gezeichnet = {}  # Folien-ID -> (Stand, Seiten mit bewegten Symbolen)
@@ -75,7 +74,7 @@ class Schau:
 
     def _alle_folien(self) -> list[dict]:
         """Folien aller Bildschirme, damit Daten nur einmal geladen werden."""
-        return [f for s in (self, *self.weitere, self.beide) if s and s.da for f in s.d["folien"]]
+        return [f for s in (self, *self.weitere) if s.da for f in s.d["folien"]]
 
     def _will(self, *arten) -> bool:
         """Soll mindestens ein Bildschirm diese Meldungen gross zeigen?"""
@@ -416,36 +415,29 @@ class Schau:
                 self.popup_bild = None
                 f = self._folie()
                 self.bis = uhr + (f["dauer"] if f else 0)
-            neu, art, tempo = self.beide.teil(self) if self.beide and self.beide.da else self._aus_folien(t, uhr)
+            f = self._folie()
+            if uhr >= self.bis or f is None or not f["aktiv"] and uhr >= self.bis:
+                self.weiter()
+                f = self._folie()
+            seiten = self.bauen(f)[0] if f else bild.uhr(t)
+            self.seiten = len(seiten)
+            self.seite = min(self.seite, self.seiten - 1)
+            neu = seiten[self.seite]
+            if f and f["typ"] == "divoom":
+                art = ("divoom", f["ansicht"])
+                # Liegt das Bild schon hier, schickt es das Board selbst. Das ist schneller,
+                # als wenn der Pixoo es jedes Mal bei Divoom holt.
+                if f["ansicht"].startswith("datei:") and (v := self.vorschau.fertig(f["ansicht"][6:])):
+                    neu, tempo = v
+                    art = ("medium", f["ansicht"])
+            elif f and f["typ"] == "bild" and (m := self.medium(f)):
+                art, tempo = ("medium", m["id"]), m["tempo"]
+            elif f and f["typ"] not in ("bild", "divoom") and neu.height > 64:
+                art, tempo = ("medium", "symbol"), symbole.TEMPO
         if art != self.art or neu.size != self.bild.size or neu.tobytes() != self.bild.tobytes():
             self.bild, self.art, self.tempo = neu, art, tempo
             self.version += 1
         await self._ausgeben(t, uhr, im_popup)
-
-    def _aus_folien(self, t, uhr) -> tuple:
-        """Bild der laufenden Folie, wie es gesendet wird und wie schnell es sich bewegt"""
-        art, tempo, f = ("bild",), 0, self._folie()
-        if uhr >= self.bis or f is None:
-            self.weiter()
-            f = self._folie()
-        seiten = self.bauen(f)[0] if f else self._ohne_folie(t)
-        self.seiten = len(seiten)
-        self.seite = min(self.seite, self.seiten - 1)
-        neu = seiten[self.seite]
-        if f and f["typ"] == "divoom":
-            art = ("divoom", f["ansicht"])
-            # Liegt das Bild schon hier, schickt es das Board selbst. Das ist schneller,
-            # als wenn der Pixoo es jedes Mal bei Divoom holt.
-            if f["ansicht"].startswith("datei:") and (v := self.vorschau.fertig(f["ansicht"][6:])):
-                art, tempo = ("medium", f["ansicht"]), v[1]
-        elif f and f["typ"] == "bild" and (m := self.medium(f)):
-            art, tempo = ("medium", m["id"]), m["tempo"]
-        elif f and f["typ"] not in ("bild", "divoom") and neu.height > 64:
-            art, tempo = ("medium", "symbol"), symbole.TEMPO
-        return neu, art, tempo
-
-    def _ohne_folie(self, t) -> list:
-        return bild.uhr(t)
 
     def _licht(self, t, im_popup) -> tuple[bool, int]:
         """Nachts aus oder nur dunkel. Meldungen kommen immer in normaler Helligkeit."""
@@ -504,8 +496,6 @@ class Schau:
                     n = 64 * 64 * 3
                     await self.pixoo.animation([roh[i:i + n] for i in range(0, len(roh), n)], self.tempo or 1000)
                 fertig = time.monotonic()
-                if wechsel:
-                    self._neu_da()
                 self.ladezeit = {"was": self.art[1] if len(self.art) > 1 else "", "bilder": self.bild.height // 64,
                                  "sekunden": round(fertig - uhr, 2)}
                 if wechsel and not im_popup:
@@ -546,7 +536,6 @@ class Schau:
         await self.pixoo.animation([l["bilder"][nr]], 1000, 90)
         dauer = time.monotonic() - a
         if l["nr"] < 0:
-            self._neu_da()
             l["start"] = time.monotonic()
             self.ladezeit = {"was": self.art[1], "bilder": 1, "sekunden": round(dauer, 2)}
         else:
@@ -554,11 +543,6 @@ class Schau:
             self.ladezeit["live"] = round(l["dauer"], 2)
         l["nr"] = nr
         self.gesendet, self.gesendet_um = neu, time.monotonic()
-
-    def _neu_da(self):
-        """Ein neues Bild ist auf dem Geraet: fuer den Abgleich beider Bildschirme merken"""
-        if self.beide and self.beide.da and self.popup_bild is None:
-            self.beide.ist_da(self)
 
     def vergessen(self):
         """Nichts mehr ueber den Zustand des Geraets annehmen, alles neu senden."""
@@ -574,4 +558,4 @@ class Schau:
     async def schleife(self):
         while True:
             await self._runde()
-            await asyncio.sleep(0.03 if self.live else 0.1 if self.beide and self.beide.wartet else 0.5)
+            await asyncio.sleep(0.03 if self.live else 0.5)

@@ -794,108 +794,17 @@ def test_umstellung_auf_neue_website(tmp_path):
     stand = (tmp_path / "einstellungen.json").read_text(); Speicher(str(tmp_path)); assert (tmp_path / "einstellungen.json").read_text() == stand
 
 
-def test_beide_zusammen(tmp_path, monkeypatch):
-    """Eine Diashow fuer beide: jeder zeigt seine Haelfte, und der Divoom wartet auf den langsameren."""
-    import io, json, time
-    from PIL import Image
-    from fastapi.testclient import TestClient
-    import importlib
-    monkeypatch.setenv("DATEN", str(tmp_path / "d")); sys.modules.pop("app.main", None)
-    m = importlib.import_module("app.main")
-    async def kein_netz(*a, **k):
-        raise wetter.WetterFehler("kein Netz")
-    monkeypatch.setattr(wetter, "laden", kein_netz); monkeypatch.setattr(wetter, "warnungen", kein_netz)
-    import app.zwei as az, app.zusammen as zu; monkeypatch.setattr(az, "WARTEN", .2); monkeypatch.setattr(zu, "KLEIN", 0); monkeypatch.setattr(zu, "VORLAUF", -9)
-    bunt = Image.new("RGB", (128, 64), (250, 0, 0)); bunt.paste((0, 0, 250), (64, 0, 128, 64))
-    def png(b): r = io.BytesIO(); b.save(r, "PNG"); return r.getvalue()
-    with TestClient(m.app) as c:
-        z = {"modus": "leinwand", "anordnung": "rechts"}
-        assert c.put("/api/zusammen", json=z).status_code == 409 and c.get("/api/status?schirm=3").status_code == 404
-        mid = c.post("/api/medien?name=a", content=png(bunt), headers={"content-type": "application/octet-stream"}).json()["medien"][0]["id"]
-        c.put("/api/folien", json=[{"typ": "bild", "ansicht": mid, "dauer": 600}, {"typ": "uhr", "dauer": 600}, {"typ": "divoom", "ansicht": "empfohlen"}])
-        halt = {"stand": -1, "bild": -1}
-        def hole(bestaetigen=True):
-            kopf, _, daten = c.get("/api/zwei/holen", params=halt).content.partition(b"\n")
-            k = json.loads(kopf); halt["stand"] = k["stand"]
-            if bestaetigen and daten: halt["bild"] = k["bild"]
-            return k
-        hole()
-        c.put("/api/folien?schirm=2", json=[{"typ": "uhr", "dauer": 600}])
-        d = c.put("/api/zusammen", json=z).json()
-        assert d["zusammen"] == z and [f["typ"] for f in c.get("/api/zustand?schirm=3").json()["folien"]] == ["bild", "uhr"]
-        assert [f["typ"] for f in c.get("/api/zustand?schirm=2").json()["folien"]] == ["uhr"]     # eigene Folien bleiben erhalten
-        farbe = lambda n: Image.open(io.BytesIO(c.get(f"/api/bild.png?schirm={n}").content)).convert("RGB").getpixel((40, 32))
-        rot, blau = (250, 0, 0), (0, 0, 250)
-        assert warte_auf(lambda: hole() and (farbe(1), farbe(2)) == (rot, blau))
-        c.put("/api/zusammen", json={**z, "anordnung": "links"}); assert warte_auf(lambda: hole() and (farbe(1), farbe(2)) == (blau, rot))
-        assert Image.open(io.BytesIO(c.get("/api/bild.png?schirm=3").content)).size == (128, 64)
-        # Uebereinander: oben und unten beide Farben, aber die Website bekommt ein hohes Bild
-        c.put("/api/zusammen", json={**z, "anordnung": "unten"}); assert warte_auf(lambda: hole() and Image.open(io.BytesIO(c.get("/api/bild.png?schirm=3").content)).size == (64, 128))
-        c.put("/api/zusammen", json=z); assert warte_auf(lambda: hole() and (farbe(1), farbe(2)) == (rot, blau))
-        assert warte_auf(lambda: hole() and not m.beide.wartet)
-        # Naechste Folie: Solange der zweite sein Bild nicht bestaetigt hat, bleibt beim ersten das alte stehen
-        c.post("/api/weiter?schirm=3")
-        assert warte_auf(lambda: hole(False) and farbe(2) != blau)
-        time.sleep(1); assert farbe(1) == rot and m.beide.wartet
-        halt["stand"] = -1; assert warte_auf(lambda: hole() and farbe(1) != rot)
-        # Beide gleich
-        c.put("/api/zusammen", json={**z, "modus": "gleich"})
-        assert warte_auf(lambda: hole() and m.schau.bild.tobytes() == m.zwei.bild.tobytes())
-        assert c.put("/api/folien?schirm=3", json=[{"typ": "divoom", "ansicht": "empfohlen"}]).status_code == 422
-        assert c.delete(f"/api/medien/{mid}").status_code == 200 and [f["typ"] for f in c.get("/api/zustand?schirm=3").json()["folien"]] == ["uhr"]
-        c.put("/api/zusammen", json={**z, "modus": "getrennt"}); assert c.get("/api/status").json()["schirme"] == 2
-    # Das Hafenbild kommt beim Neustart genau einmal dazu und bleibt nach dem Loeschen weg
-    for n in range(2):
-        with TestClient(m.app) as c:
-            f = c.get("/api/zustand").json()["medien"]
-            assert [x["name"] for x in f] == ["Hafen"] and [x["typ"] for x in m.sp.daten["zusammen"]["folien"]] == ["uhr", "bild"]
-    with TestClient(m.app) as c:
-        c.delete(f"/api/medien/{f[0]['id']}")
-    with TestClient(m.app) as c:
-        assert c.get("/api/zustand").json()["medien"] == []
-
-
-def test_breite_bilder(tmp_path):
-    """Alte 64er-Bilder werden fuer die Leinwand gestreckt, neue liegen in voller Breite da."""
-    from PIL import Image
-    from app import breit
+def test_leinwand_aufraeumen(tmp_path):
+    """Nach 1.8 bleiben beide Folienlisten und Bilder erhalten, die gemeinsame Diashow verschwindet."""
+    import json
     from app.medien import Medien
-    q = Image.new("RGB", (64, 64)); q.paste((255, 0, 0), (0, 16, 32, 48)); q.paste((0, 0, 255), (32, 16, 64, 48))
-    for hoch in (False, True):
-        assert breit.strecken(q, hoch).size == (128, 64)
-    assert [breit.strecken(q, False).getpixel((x, 30)) for x in (5, 120)] == [(255, 0, 0), (0, 0, 255)]
-    md = Medien(tmp_path); m = md.neu("a", _gif(5, 100), False)
-    assert all(md.streifen(m["id"], f).size == (128, 320) for f in ("breit", "hoch"))
-    (md.ordner / f"{m['id']}-breit.png").unlink(); md.puffer.clear()
-    assert md.streifen(m["id"], "breit").size == (128, 320)
-    md.weg(m["id"]); assert not list(md.ordner.iterdir())
-
-
-def test_leinwand_folien():
-    from datetime import date, datetime, timezone, timedelta
-    from app import breit
-    t = datetime(2026, 12, 27, 12, tzinfo=timezone.utc); s = t.timestamp()
-    tage = [{"datum": (t.date() + timedelta(days=i)).isoformat(), "min": -12, "max": 30, "regen": 100, "icon": "rain"} for i in range(8)]
-    w = {"tage": tage, "temperatur": 4.0, "wind": 18, "richtung": 315, "icon": "rain"}
-    for n, a in ((8, "jetzt"), (8, "tage"), (3, "tage"), (1, "jetzt")):
-        assert breit.wetter({**w, "tage": tage[:n]}, "Brake", a, t.date()).size == (128, 64)
-    e = [{"art": "HW", "zeit": s + i * 20000, "hoehe": 410.0, "ueber": 200, "stufe": "Sturmflut"} for i in range(1, 4)]
-    p = {"ereignisse": e, "kurve": [[s - 9e4, 50.0], [s, 300.0], [s + 9e4, 80.0]], "stand": 300.0, "gemessen": s, "trend": -1}
-    for hoch in (False, True):
-        for x in (p, {**p, "stand": None, "trend": None, "gemessen": 0}, {**p, "kurve": [], "stand": None, "trend": None, "ereignisse": []}):
-            assert breit.pegel(x, "Brake", t, hoch).size == (128, 64)
-
-
-def test_divoom_startet_rechtzeitig(s, monkeypatch):
-    """Er faengt so an, dass beide gleichzeitig fertig sind. Ohne Erfahrung starten kleine Bilder sofort."""
-    from app import zwei as az, zusammen as zu
-    uhr = [100.0]; monkeypatch.setattr(az.time, "monotonic", lambda: uhr[0])
-    z = az.Zwei(s); z.uebernommen, z.version, z.gebaut = 7, 3, (3, 1)
-    z.sendet = (1, 100.0, 5000)
-    assert z.gleich_da(7, .4, 6000) and not z.gleich_da(7, .4, 3000)
-    z.zeiten.extend([(5100, 2.0), (4900, 2.2), (5000, 9.0), (20000, 8.0)])
-    uhr[0] = 101.7; assert not z.gleich_da(7, .4, 6000)
-    uhr[0] = 101.9; assert z.gleich_da(7, .4, 6000) and not z.gleich_da(8, .4, 6000)
-    b = zu.Zusammen(s, z); assert b.vorlauf() == zu.VORLAUF
-    b.geht_los(5000); uhr[0] += 1; b.wartet, b.frei_um = 0.0, uhr[0]; uhr[0] += .3; b.ist_da(s); uhr[0] += .2; b.ist_da(z)
-    assert b.gemessen[0] == {"bytes": 5000, "geladen": .3, "divoom": 1.3, "idotmatrix": 1.5} and round(b.vorlauf(), 2) == .3
+    sp = Speicher(tmp_path); sp.zwei_anlegen()
+    sp.daten.update(zusammen={"modus": "leinwand", "anordnung": "unten", "folien": []}, hafen=True); sp.sichern()
+    a, b = sp.daten["folien"], sp.daten["zwei"]["folien"]
+    neu = Speicher(tmp_path)
+    assert neu.daten["folien"] == a and neu.daten["zwei"]["folien"] == b
+    assert not {"zusammen", "hafen"} & set(json.loads(neu.pfad.read_text("utf-8")))
+    m = Medien(tmp_path)
+    for n in ("x.png", "x.gif", "x-breit.png", "x-hoch.png"):
+        (m.ordner / n).write_bytes(b"")
+    assert sorted(p.name for p in Medien(tmp_path).ordner.iterdir()) == ["x.gif", "x.png"]

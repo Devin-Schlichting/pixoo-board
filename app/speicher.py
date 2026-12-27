@@ -40,24 +40,8 @@ def standard() -> dict:
         "kalender": [],
         "medien": [],
         "divoom": None,
-        # Beide Bildschirme gemeinsam. anordnung: wo der zweite steht, vom ersten aus gesehen
-        "zusammen": {"modus": "getrennt", "anordnung": "rechts", "folien": None},
         "zwei": None,          # zweiter Bildschirm, entsteht, sobald sich sein ESP32 meldet
     }
-
-
-class Beide:
-    """Einstellungen, solange beide Bildschirme zusammen laufen: eine gemeinsame Diashow,
-    alles andere wie beim ersten."""
-
-    def __init__(self, daten: dict):
-        self.daten = daten
-
-    def __getitem__(self, k):
-        return self.daten["zusammen"]["folien"] or [] if k == "folien" else self.daten[k]
-
-    def __setitem__(self, k, wert):
-        (self.daten["zusammen"] if k == "folien" else self.daten)[k] = wert
 
 
 class Sicht:
@@ -98,8 +82,10 @@ class Speicher:
             self.sichern()
 
     def _umstellen(self):
-        """Einstellungen aus Versionen bis 1.6 uebernehmen."""
+        """Einstellungen aus frueheren Versionen uebernehmen."""
         neu = False
+        for k in ("zusammen", "hafen"):   # gemeinsame Diashow aus 1.8, gibt es nicht mehr
+            neu |= self.daten.pop(k, None) is not None
         for d in (self.daten, self.daten["zwei"]):
             if not d:
                 continue
@@ -134,15 +120,7 @@ class Speicher:
         self.sichern()
 
     def sicht(self, nr: int):
-        return {2: Sicht, 3: Beide}[nr](self.daten) if nr > 1 else self.daten
-
-    def zusammen(self) -> str:
-        """getrennt, gleich oder leinwand"""
-        return self.daten["zusammen"]["modus"] if self.daten["zwei"] else "getrennt"
-
-    def alle_folien(self):
-        """Die Stellen, an denen Folienlisten liegen"""
-        return [wo for wo in (self.daten, self.daten["zwei"], self.daten["zusammen"]) if wo and wo["folien"] is not None]
+        return Sicht(self.daten) if nr == 2 else self.daten
 
     def oeffentlich(self, nr: int = 1) -> dict:
         """Kopie fuer die Weboberflaeche, ohne Passwoerter und ohne geheime Kalender-Links."""
@@ -151,12 +129,8 @@ class Speicher:
         if nr == 2:
             d.update(d["zwei"])
         d.pop("zwei", None)
-        z = d["zusammen"]
-        if nr == 3:
-            d["folien"] = z["folien"] or []
-        d["zusammen"] = {"modus": self.zusammen(), "anordnung": z["anordnung"]}
         d["stand"] = self.stand
-        for k in ("warn_gezeigt", "erinnerungen", "popup", "hafen"):
+        for k in ("warn_gezeigt", "erinnerungen", "popup"):
             d.pop(k, None)
         d["divoom"] = {"benutzer": d["divoom"]["benutzer"]} if d["divoom"] else None
         for k in d["kalender"]:

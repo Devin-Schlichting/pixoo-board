@@ -146,7 +146,7 @@ def bewegt(seiten_je_phase) -> list[Image.Image]:
         if all(x.tobytes() == seite[0].tobytes() for x in seite):
             erg.append(seite[0])
             continue
-        streifen = Image.new("RGB", (seite[0].width, B * len(seite)))
+        streifen = Image.new("RGB", (B, B * len(seite)))
         for p, x in enumerate(seite):
             streifen.paste(x, (0, B * p))
         erg.append(streifen)
