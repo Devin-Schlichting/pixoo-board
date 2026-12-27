@@ -78,6 +78,8 @@ class Zusammen(Schau):
                     return [breit.paar(teil(typ, "jetzt" if a == "stunden" else a), teil(typ, "stunden"))], False
                 name = f["ort"]["name"] if f.get("ort_zeigen", True) else ""
                 return self._bewegt(f["id"], ("breit", e["um"], name, a, t.date()), lambda **p: [breit.wetter(e["daten"], name, a, t.date(), **p)]), False
+        if typ == "warnung":
+            return self._warnseiten(f, True)
         if typ == "himmel":
             return [breit.paar(*(teil(typ, x) for x in (("sonne", "mond") if a == "sonne" else ("mond", "sonne"))))], False
         if typ == "jahr":
@@ -105,8 +107,6 @@ class Zusammen(Schau):
             return [self.medien.streifen(m["id"], "hoch" if self.hoch else "breit")], leer
         if typ == "divoom" and f.get("ueber_beide") and a.startswith("datei:") and self.vorschau.fertig(a[6:]):
             return [breit.strecken(seiten[0], self.hoch)], leer
-        if typ == "warnung" and len(seiten) > 1:
-            return [breit.paar(seiten[i], seiten[min(i + 1, len(seiten) - 1)]) for i in range(0, len(seiten), 2)], leer
         return [breit.paar(s, s) for s in seiten], leer
 
     def ablauf(self, f: dict) -> tuple:

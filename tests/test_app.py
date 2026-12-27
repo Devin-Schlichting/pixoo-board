@@ -996,3 +996,47 @@ def test_neue_boards_auf_der_leinwand(tmp_path, monkeypatch):
     sp.daten["kalender"] = [{"id": "k"}]
     s.termine["k"] = {"liste": [{"start": t0 + timedelta(hours=1), "ende": t0 + timedelta(hours=3), "ganztag": False, "titel": "Training", "farbe": "#00ff00"}], "um": 1, "fehler": "", "versuch": 0}
     pruefe()
+
+
+def test_warnkarte(tmp_path, monkeypatch):
+    import asyncio, io, httpx
+    from PIL import Image
+    from app import warnkarte as wk, main as m, zusammen as zu, zwei as zw
+    farben = {(198, 230, 100): 0, (247, 250, 20): 1, (255, 255, 0): 1, (250, 153, 0): 2, (252, 170, 50): 2, (240, 40, 10): 3, (244, 87, 60): 3, (189, 82, 124): 4, (175, 0, 100): 4,
+              (203, 174, 220): 5, (170, 100, 250): 5, (243, 150, 224): 5, (255, 255, 255): -1, (90, 90, 90): -2}
+    assert {c: wk._klasse(*c) for c in farben} == farben
+    # Umgebung bleibt innerhalb der Deutschlandkarte und enthaelt den Ort
+    for lat, lon in ((53.33, 8.48), (47.5, 10.2), (54.9, 8.4), (51.1, 15.0), (50.8, 6.0)):
+        w, s, o, n = wk.ausschnitt(lat, lon)
+        assert w < lon < o and s < lat < n and w >= 5.5 and o <= 15.5 and s >= 47 and n <= 55.3
+    def antwort(r):
+        g = (int(r.url.params["width"]), int(r.url.params["height"])); b = Image.new("RGB", g, "white")
+        if not leer:
+            b.paste((198, 230, 100), (16, 16, g[0] - 16, g[1] - 16)); b.paste((255, 255, 0), (16, 16, g[0] // 2, g[1] - 16)); b.paste((240, 40, 10), (80, 80, 96, 96))
+        p = io.BytesIO(); b.save(p, "PNG"); return httpx.Response(200, content=p.getvalue())
+    leer, echt = False, httpx.AsyncClient
+    monkeypatch.setattr(wk.httpx, "AsyncClient", lambda **k: echt(transport=httpx.MockTransport(antwort)))
+    k = asyncio.run(wk.laden(53.33, 8.48))
+    assert (len(k["de"][0]), len(k["de"])) == (47, 64) and k["de"][0][0] is None and k["de"][30][5] == 1 and k["de"][30][40] == 0 and k["de"][11][11] == 3
+    # Alle Ansichten, auch mit langen Namen, ohne Ende, ohne Karte und ohne Warnung
+    t0 = datetime(2026, 12, 27, 17, tzinfo=Z); sp = Speicher(str(tmp_path)); sp.zwei_anlegen(); sp.daten["zusammen"]["modus"] = "leinwand"
+    for x in (sm, zu):
+        monkeypatch.setattr(x, "jetzt", lambda: t0)
+    s = sm.Schau(sp); b = zu.Zusammen(s, zw.Zwei(s)); o = sp.daten["ort"]; ort = (o["lat"], o["lon"]); jetzt = sm.time.time()
+    g = lambda **x: {"ereignis": "Windböen", "stufe": "minor", "von": t0 + timedelta(hours=5), "bis": t0 + timedelta(hours=25), "vorab": False, "boe": 75, **x}
+    listen = ([], [g()], [g(ereignis="Extrem heftiger Dauerregen mit orkanartigen Böen", stufe="extreme", boe=140, von=None, bis=None, vorab=True), g(ereignis="Frost", boe=0), g(von=t0 + timedelta(hours=130), bis=t0 + timedelta(hours=140))])
+    for karte in ({**k, "lat": ort[0], "lon": ort[1]}, None):
+        s.karten[ort] = {"daten": karte, "um": jetzt, "fehler": "", "versuch": jetzt}
+        for liste in listen:
+            s.warnungen[ort] = {"liste": liste, "um": jetzt, "fehler": "", "versuch": jetzt}
+            for a in m.ANSICHTEN["warnung"]:
+                f = {"id": "w", "typ": "warnung", "ansicht": a, "aktiv": True, "dauer": 10, "ort": o, "leer_ueberspringen": True, "name": ""}
+                for wer, breite in ((s, 64), (b, 128)):
+                    seiten, ist_leer = wer.bauen(f)
+                    assert seiten and ist_leer == (not liste) and all(x.width == breite and x.height in (64, 576) for x in seiten), (a, breite, len(liste))
+    # Eine leere Karte gilt nicht als Entwarnung, und bei Fehlern bleibt der letzte Stand
+    s.karten.clear(); s.d["folien"][:] = [{"id": "w", "typ": "warnung", "ansicht": "karte", "aktiv": True, "dauer": 10, "ort": o}]
+    asyncio.run(s._karten_holen()); assert s.karten[ort]["daten"] and not s.karten[ort]["fehler"]
+    leer = True; s.karten[ort]["versuch"] = 0
+    asyncio.run(s._karten_holen()); assert s.karten[ort]["daten"] and s.karten[ort]["fehler"]
+    assert wetter._boe({"event": "STURMBÖEN", "description": "zwischen 70 km/h (20 m/s, 38 kn, Bft 8) und 85 km/h (24 m/s)"}) == 85 and wetter._boe({"event": "FROST", "description": "99 km/h"}) == 0

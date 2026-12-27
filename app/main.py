@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-from . import bild, divoom, himmel, idm_galerie, kalender, pixoo, symbole, update, wetter
+from . import bild, divoom, himmel, idm_galerie, kalender, pixoo, symbole, update, warnkarte, wetter
 from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
 from .schau import PEGEL, Schau, in_nacht, jetzt, mit_wetter
@@ -124,7 +124,7 @@ class Folie(BaseModel):
     ueber_beide: bool = False      # Bilder auf der Leinwand ueber beide Bildschirme ziehen
 
 
-ANSICHTEN = {"pegel": ("brake", "countdown", "latte"), "warnung": ("",), "wetter": ("jetzt", "tage", "stunden", "wind"), "uhr": ("", "zeiger", "worte", "wetter", "gross"),
+ANSICHTEN = {"pegel": ("brake", "countdown", "latte"), "warnung": warnkarte.ANSICHTEN, "wetter": ("jetzt", "tage", "stunden", "wind"), "uhr": ("", "zeiger", "worte", "wetter", "gross"),
              "kalender": ("heute", "morgen", "zwei", "woche", "naechster", "monat"), "himmel": ("sonne", "mond"), "countdown": tuple(himmel.ZIELE), "jahr": ("",)}
 MIT_ORT = ("wetter", "warnung", "uhr", "himmel")
 
@@ -202,7 +202,8 @@ def status():
     quellen = {k: {"fehler": e["fehler"], "um": e["um"]} for k, e in schau.termine.items()}
     orte = {f["id"]: (schau.wetter.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("fehler", "")
             for f in d["folien"] if mit_wetter(f)}
-    orte |= {f["id"]: (schau.warnungen.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("fehler", "")
+    orte |= {f["id"]: next((e["fehler"] for wo in ((schau.warnungen, schau.karten) if f["ansicht"] or nr.get() == 3 else (schau.warnungen,))
+                               if (e := wo.get((f["ort"]["lat"], f["ort"]["lon"]))) and e["fehler"]), "")
              for f in d["folien"] if f["typ"] == "warnung" and f["ort"]}
     orte |= {f["id"]: (schau.pegel.get(PEGEL) or {}).get("fehler", "") for f in d["folien"] if f["typ"] == "pegel"}
     return {"stand": sp.stand, "bilder": schau.bild.height // 64, "tempo": schau.tempo, "ladezeit": schau.ladezeit, "version": schau.version, "folie": schau.folie_id, "seite": schau.seite, "seiten": schau.seiten,

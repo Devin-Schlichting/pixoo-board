@@ -4,16 +4,18 @@ const NAMEN = {wetter: "Wetter", kalender: "Kalender", uhr: "Uhr", warnung: "Unw
 const BEREICHE = {empfohlen: "Empfohlene Bilder", favoriten: "Meine Favoriten", abos: "Meine Abos", album: "Mein Album"};
 const ANSICHT = {
   uhr: {"": "Digital", zeiger: "Zeiger", worte: "In Worten", wetter: "Mit Wetter", gross: "Groß"},
-  wetter: {jetzt: "Heute", tage: "3 Tage", stunden: "Stündlich", wind: "Wind"}, himmel: {sonne: "Sonne", mond: "Mond"}, warnung: {},
+  wetter: {jetzt: "Heute", tage: "3 Tage", stunden: "Stündlich", wind: "Wind"}, himmel: {sonne: "Sonne", mond: "Mond"},
+  warnung: {"": "Warnung", karte: "Deutschlandkarte", umgebung: "Karte der Umgebung", karten: "Beide Karten", zeit: "Böen und Zeitstrahl", countdown: "Countdown", karte_countdown: "Deutschlandkarte und Countdown"},
   kalender: {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche", naechster: "Nächster Termin", monat: "Monat"},
   countdown: {feiertag: "Nächster Feiertag", weihnachten: "Weihnachten", silvester: "Silvester", ostern: "Ostern", wochenende: "Wochenende", eigen: "Eigenes Datum"}, jahr: {},
   pegel: {brake: "Kurve", countdown: "Countdown", latte: "Pegellatte"}};
 // Was "Folie hinzufuegen" anbietet: [Typ, Ansicht, Name, falls er vom Namen der Ansicht abweicht]
-const LEINWAND = {wetter: {jetzt: "Heute und 3 Tage", tage: "6 Tage", stunden: "Jetzt und stündlich", wind: "Wind und stündlich"}, himmel: {sonne: "Sonne und Mond", mond: "Mond und Sonne"},
+const LEINWAND = {warnung: {"": "Warnung und Deutschlandkarte", umgebung: "Warnung und Umgebung", karten: "Beide Karten", zeit: "Umgebung, Böen und Zeitstrahl", karte: "Deutschlandkarte, Böen und Zeitstrahl", countdown: "Warnung und Countdown", karte_countdown: "Deutschlandkarte und Countdown"},
+  wetter: {jetzt: "Heute und 3 Tage", tage: "6 Tage", stunden: "Jetzt und stündlich", wind: "Wind und stündlich"}, himmel: {sonne: "Sonne und Mond", mond: "Mond und Sonne"},
   kalender: {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche und heute", naechster: "Nächster Termin und heute", monat: "Monat und heute"}};
 const ansichten = f => (schirm === 3 && art() === "leinwand" && LEINWAND[f.typ]) || ANSICHT[f.typ] || {};
 const REGAL = {"Uhr": [["uhr", ""], ["uhr", "gross"], ["uhr", "zeiger"], ["uhr", "worte"], ["uhr", "wetter"]],
-  "Wetter und Himmel": [["wetter", "jetzt"], ["wetter", "tage"], ["wetter", "stunden"], ["wetter", "wind"], ["warnung", "", "Unwetter"], ["himmel", "sonne"], ["himmel", "mond"]],
+  "Wetter und Himmel": [["wetter", "jetzt"], ["wetter", "tage"], ["wetter", "stunden"], ["wetter", "wind"], ["warnung", "", "Unwetter"], ["warnung", "karte", "Warnkarte"], ["warnung", "umgebung", "Warnkarte Umgebung"], ["himmel", "sonne"], ["himmel", "mond"]],
   "Kalender": [["kalender", "zwei"], ["kalender", "woche"], ["kalender", "naechster"], ["kalender", "monat"], ["countdown", "feiertag", "Countdown"], ["jahr", "", "Woche und Jahr"]],
   "Weser": [["pegel", "brake"], ["pegel", "countdown"], ["pegel", "latte"]]};
 const PALETTE = {"": ["Standard", ""], weiss: ["Weiß", "#fff"], tuerkis: ["Türkis", "#3cdcbe"], blau: ["Blau", "#46aaff"], lila: ["Lila", "#aa78ff"], rosa: ["Rosa", "#ff6eaa"],
@@ -286,7 +288,7 @@ function zeigeFolien() {
 const bunt = f => !["bild", "divoom", "warnung"].includes(f.typ);
 $("#kacheln").append(...Object.entries(REGAL).flatMap(([gruppe, liste]) => [el("h3", {}, gruppe), el("div", {className: "kacheln"}, ...liste.map(([typ, ansicht, name]) => el("button", {type: "button", onclick: () => {
   $("#b-neu").click();
-  F().push({id: "", typ, aktiv: true, dauer: 10, ansicht, ort: null, leer_ueberspringen: ["warnung", "countdown"].includes(typ) || ansicht === "naechster", ...neueFarben()});
+  F().push({id: "", typ, aktiv: true, dauer: 10, ansicht, ort: null, leer_ueberspringen: typ === "warnung" && !ansicht || typ === "countdown" || ansicht === "naechster", ...neueFarben()});
   speichereFolien().then(() => { const id = F().at(-1)?.id; if (id) { offen.add(id); zeigeFolien(); $("#folien").lastElementChild.scrollIntoView({block: "nearest"}); } });
 }}, el("img", {src: `vorlagen/${typ}${ansicht && "-" + ansicht}.gif`, alt: "", loading: "lazy"}), name ?? ANSICHT[typ][ansicht])))]),
   el("button", {type: "button", className: "still", onclick: () => { $("#b-neu").click(); geh("galerie"); }}, "Oder ein Bild aus der Galerie nehmen"));

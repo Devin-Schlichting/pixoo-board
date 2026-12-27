@@ -346,6 +346,13 @@ def _innen(lat: float, lon: float, p: list[float]) -> bool:
     return drin
 
 
+def _boe(w: dict) -> int:
+    """Staerkste angekuendigte Boe in km/h, 0 wenn es keine Windwarnung ist"""
+    if not re.search(r"bö|sturm|orkan|wind|gewitter", str(w.get("event") or "").lower()):
+        return 0
+    return max((int(z) for z in re.findall(r"(\d{2,3}) km/h", str(w.get("description") or ""))), default=0)
+
+
 def dwd_auswerten(feeds: list[dict], lat: float, lon: float, hoehe: float, zone) -> list[dict]:
     erg = {}
     for feed in feeds:
@@ -358,10 +365,11 @@ def dwd_auswerten(feeds: list[dict], lat: float, lon: float, hoehe: float, zone)
             # Die App zaehlt eins hoeher als der DWD: 2 = gelb bis 5 = violett
             stufe = STUFEN[max(0, min(3, int(w.get("level") or 2) - 2))]
             e = {"ereignis": _ereignis(w.get("event") or "Warnung"), "stufe": stufe, "von": zeit("start"),
-                 "bis": zeit("end"), "vorab": bool(w.get("isVorabinfo"))}
+                 "bis": zeit("end"), "vorab": bool(w.get("isVorabinfo")), "boe": _boe(w)}
             alt = erg.setdefault((e["ereignis"].lower(), stufe, e["vorab"]), e)
             # Mehrere Meldungen derselben Art zusammenfassen, wenn sie sich beruehren
             if alt is not e:
+                alt["boe"] = max(alt["boe"], e["boe"])
                 if alt["bis"] and e["von"] and e["von"] <= alt["bis"] and alt["von"] and e["bis"] and e["bis"] >= alt["von"]:
                     alt["von"], alt["bis"] = min(alt["von"], e["von"]), max(alt["bis"], e["bis"])
                 else:

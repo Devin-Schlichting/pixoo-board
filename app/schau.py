@@ -3,7 +3,7 @@ import asyncio, json, logging, os, time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image
-from . import bild, divoom, himmel, kalender, pegel, symbole, tafeln, wetter
+from . import bild, breit, divoom, himmel, kalender, pegel, symbole, tafeln, warnkarte, wetter
 from .medien import Medien
 from .pixoo import Pixoo, PixooFehler, verkleinern
 
@@ -59,11 +59,13 @@ class Schau:
         self.war_pause = False
         self.warnungen = {}   # (lat, lon) -> {liste, um, fehler, versuch}
         self.wetter = {}      # (lat, lon) -> {daten, um, fehler, versuch}
+        self.karten = {}      # (lat, lon) -> {daten, um, fehler, versuch}, Warnkarte des DWD
         self.pegel = {}       # Pegel -> {daten, um, fehler, versuch}
         self.termine = {}     # Quellen-ID -> {liste, um, fehler, versuch}
         self.wecken = asyncio.Event()
         self.merkdatei = speicher.pfad.parent / "wetter.json"
         if haupt:
+            self.karten = haupt.karten
             self.warnungen, self.wetter, self.pegel, self.termine, self.wecken = haupt.warnungen, haupt.wetter, haupt.pegel, haupt.termine, haupt.wecken
         else:
             self._wetter_erinnern()
@@ -158,6 +160,21 @@ class Schau:
             except wetter.WetterFehler as x:
                 e["fehler"] = str(x)
 
+    async def _karten_holen(self):
+        orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self._alle_folien() if f["typ"] == "warnung" and f["aktiv"] and f["ort"]}
+        for alt in set(self.karten) - orte:
+            del self.karten[alt]
+        for ort in orte:
+            e = self.karten.setdefault(ort, {"daten": None, "um": 0, "fehler": "", "versuch": 0})
+            if time.time() - e["versuch"] < (120 if e["fehler"] else WARNUNG_ALLE):
+                continue
+            e["versuch"] = time.time()
+            try:
+                e["daten"] = await warnkarte.laden(*ort)
+                e["um"], e["fehler"] = time.time(), ""
+            except warnkarte.KartenFehler as x:
+                e["fehler"] = str(x)
+
     def _gueltig(self, ort: tuple) -> list[dict]:
         e, t = self.warnungen.get(ort), jetzt()
         return [w for w in e["liste"] if not w["bis"] or w["bis"] > t] if e else []
@@ -197,7 +214,7 @@ class Schau:
 
     async def daten_schleife(self):
         while True:
-            for holen in (self._wetter_holen, self._pegel_holen, self._warnungen_holen, self._termine_holen, self._vorschau_holen):
+            for holen in (self._wetter_holen, self._pegel_holen, self._warnungen_holen, self._karten_holen, self._termine_holen, self._vorschau_holen):
                 try:
                     await holen()
                 except Exception:
@@ -293,15 +310,7 @@ class Schau:
                 return bild.hinweis("Countdown", "Schon vorbei" if f.get("datum") else "Bitte ein Datum wählen"), True
             return self._bewegt(f["id"], (z, t.date()), lambda **p: [tafeln.countdown(*z, t.date(), **p)]), False
         if f["typ"] == "warnung":
-            if not f["ort"]:
-                return bild.hinweis("Warnungen", "Bitte einen Ort wählen"), False
-            ort = (f["ort"]["lat"], f["ort"]["lon"])
-            e, liste = self.warnungen.get(ort), self._gueltig(ort)
-            if not liste and (not e or time.time() - e["um"] > 3600):
-                # Lieber sagen, dass nichts bekannt ist, als faelschlich Entwarnung geben
-                return bild.hinweis("Warnungen", "Nicht abrufbar" if e and e["fehler"] else "Wird geladen"), not (e and e["fehler"])
-            return self._bewegt(f["id"], (repr(liste), f["ort"]["name"], t.replace(second=0, microsecond=0)),
-                                lambda **p: bild.warnungen(liste, f["ort"]["name"], t, **p)), not liste
+            return self._warnseiten(f, False)
         if f["typ"] == "bild":
             m = self.medium(f)
             return ([self.medien.streifen(m["id"])], False) if m else (bild.hinweis("Bilder", "Noch keine Bilder"), True)
@@ -349,6 +358,25 @@ class Schau:
             return bild.woche(tage, t.date(), bild.akzent()), ist_leer
         return self._bewegt(f["id"], (repr(tage), t.date()),
                             lambda **p: bild.liste(tage, t.date(), bild.akzent(), "Keine Termine", "kalender", **p)), ist_leer
+
+    def _warnseiten(self, f: dict, beide: bool) -> tuple[list, bool]:
+        """Unwetter-Folie, bei beide=True als Paare (links, rechts)"""
+        doppelt = lambda s: [breit.paar(x, x) for x in s] if beide else s
+        if not f["ort"]:
+            return doppelt(bild.hinweis("Warnungen", "Bitte einen Ort wählen")), False
+        t, ort = jetzt(), (f["ort"]["lat"], f["ort"]["lon"])
+        e, liste = self.warnungen.get(ort), self._gueltig(ort)
+        if not liste and (not e or time.time() - e["um"] > 3600):
+            # Lieber sagen, dass nichts bekannt ist, als faelschlich Entwarnung geben
+            return doppelt(bild.hinweis("Warnungen", "Nicht abrufbar" if e and e["fehler"] else "Wird geladen")), not (e and e["fehler"])
+        k = self.karten.get(ort)
+        karte = k["daten"] if k and k["daten"] and time.time() - k["um"] < 3600 else None
+        a, ladend = f["ansicht"] if f["ansicht"] in warnkarte.ANSICHTEN else "", "Nicht abrufbar" if k and k["fehler"] else "Wird geladen"
+        zeichne = lambda **p: warnkarte.seiten(a, liste, f["ort"]["name"], t, karte, ladend, beide, **p)
+        if beide:
+            einzeln = zeichne
+            zeichne = lambda **p: [breit.paar(*x) for x in einzeln(**p)]
+        return self._bewegt(f["id"], (repr(liste), a, beide, f["ort"]["name"], bool(karte) and k["um"], ladend, t.replace(second=0, microsecond=0)), zeichne), not liste
 
     def _bewegt(self, wer: str, stand, zeichne) -> list:
         """Seiten mit bewegten Symbolen. Alle Phasen zu zeichnen dauert, deshalb nur bei neuem Stand."""

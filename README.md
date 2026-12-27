@@ -48,7 +48,7 @@ Das Bluetooth-Protokoll ist nicht offiziell dokumentiert. Grundlage waren die Be
 ## Gut zu wissen
 
 - Passt ein Tag nicht auf eine Seite, gibt es mehrere Seiten. Jede bleibt so lange stehen wie eingestellt.
-- Wetter wird alle 15 Minuten geladen, Kalender und Unwetterwarnungen alle 5 Minuten.
+- Wetter wird alle 15 Minuten geladen, Kalender, Unwetterwarnungen und die Warnkarte alle 5 Minuten.
 - Wetter, Vorhersage, Warnungen und die Ortsliste kommen nur vom Deutschen Wetterdienst. Gemessen wird an der nächsten Station,
   die den Wert liefert. Das kann für Temperatur und Wind eine andere sein.
 - Die Symbole bewegen sich mit etwa drei Bildern pro Sekunde, mehr schafft der Pixoo nicht. Mit „Symbole bewegen“ lässt sich das ausschalten.
