@@ -1,4 +1,5 @@
 Copyright 2022-2024 The Tiny5 Project Authors (https://github.com/Gissio/font_tiny5)
+Geaendert fuer LED Control (LED5.ttf): Buchstabe e samt Akzenten neu gezeichnet.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

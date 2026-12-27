@@ -807,3 +807,49 @@ def test_idm_galerie(tmp_path, monkeypatch):
     assert not g.DATEI.match("idm/../x") and not g.DATEI.match("idm/a/b") and g.auspacken(roh) == roh
     with pytest.raises(ValueError):
         g.auspacken(b"<html>" + b"a" * 100 + "ä".encode())
+
+
+def test_himmel_und_countdown():
+    from app import himmel as h
+    auf, unter = h.sonne(date(2026, 12, 28), 53.33, 8.48, Z)
+    assert (auf.hour, unter.hour) == (8, 16) and 35 <= auf.minute <= 43 and 10 <= unter.minute <= 18
+    assert h.sonne(date(2026, 12, 21), 78.2, 15.6, Z) == (None, None)                      # Polarnacht
+    assert h.mond(datetime(2026, 12, 24, 2, 28, tzinfo=Z))[0] > .995 and h.vollmond(date(2026, 12, 28), Z) == date(2027, 1, 22)
+    assert h.ostern(2026) == date(2026, 4, 5) and h.ostern(2027) == date(2027, 3, 28)
+    d = date(2026, 12, 27)
+    assert h.ziel("feiertag", d) == (date(2027, 1, 1), "Neujahr") and h.ziel("weihnachten", d)[0] == date(2027, 12, 24)
+    assert h.ziel("ostern", d)[0] == date(2027, 3, 28) and h.ziel("wochenende", d)[0] == d and h.ziel("wochenende", date(2026, 12, 28))[0] == date(2027, 1, 2)
+    assert h.ziel("eigen", d, "Urlaub", "2027-02-11") == (date(2027, 2, 11), "Urlaub") and h.ziel("eigen", d, "", "2026-12-01") is None and h.ziel("eigen", d) is None
+    assert h.ziel("eigen", d, "Oma", "1950-01-09", True)[0] == date(2027, 1, 9) and h.ziel("eigen", d, "x", "2024-02-29", True)[0] == date(2028, 2, 29)
+
+
+def test_neue_folien(tmp_path, monkeypatch):
+    """Jede Ansicht laesst sich mit und ohne Daten zeichnen, eigene Farben kommen an."""
+    from app import bild, main as m, tafeln
+    t0 = datetime(2026, 12, 28, 16, 42, tzinfo=Z); monkeypatch.setattr(sm, "jetzt", lambda: t0)
+    s = sm.Schau(Speicher(str(tmp_path))); ort = s.d["ort"]; k = (ort["lat"], ort["lon"])
+    f = lambda typ, a="", **x: {"id": typ + a, "typ": typ, "ansicht": a, "aktiv": True, "dauer": 10, "ort": ort, "leer_ueberspringen": False, "name": "", **x}
+    alle = [f(typ, a) for typ, l in m.ANSICHTEN.items() for a in l]
+    def pruefe():
+        for x in alle:
+            for seite in s.bauen(x)[0]:
+                assert seite.width == 64 and seite.height in (64, 576), x
+    pruefe()
+    jetzt = sm.time.time()
+    s.wetter[k] = {"daten": {"temperatur": 5.0, "wind": 24, "boeen": 41, "richtung": 315, "icon": "rain", "tage": [], "stunden": [{"um": t0.timestamp() + i * 3600, "t": i - 4.0, "regen": 50} for i in range(14)]}, "um": jetzt, "fehler": "", "versuch": jetzt}
+    ts = t0.timestamp()
+    s.pegel["brake"] = {"daten": {"ereignisse": [{"art": "HW", "zeit": ts + 9000, "hoehe": 410.0, "ueber": 0, "stufe": ""}, {"art": "NW", "zeit": ts + 30000, "hoehe": 40.0, "ueber": 0, "stufe": ""}],
+                                  "kurve": [[ts - 9e4, 50.0], [ts, 300.0], [ts + 9e4, 80.0]], "stand": 300.0, "gemessen": ts, "trend": 1, "text": "", "lage": ""}, "um": jetzt, "fehler": "", "versuch": jetzt}
+    s.d["kalender"] = [{"id": "k"}]
+    termin = {"start": t0 + timedelta(hours=1, minutes=18), "ende": t0 + timedelta(hours=3), "ganztag": False, "titel": "Training", "farbe": "#00ff00"}
+    s.termine["k"] = {"liste": [{**termin, "start": t0 - timedelta(hours=1)}, termin], "um": 1, "fehler": "", "versuch": 0}
+    pruefe()
+    assert s._naechster(t0) == termin
+    farben = lambda x: {c for _, c in s.bauen(x)[0][0].getcolors(5000)}
+    assert bild.PALETTE["rosa"] in farben(f("uhr", farbe_zahl="rosa")) and bild.PALETTE["rosa"] not in farben(f("uhr"))
+    assert bild.PALETTE["gruen"] in farben(f("uhr", farbe_text="gruen")) and bild.WAHL.get() == (None, None)
+    assert farben(f("wetter", "jetzt", farbe_zahl="rosa")) != farben(f("wetter", "jetzt"))     # auch aus dem Zwischenspeicher richtig
+    assert s.bauen(f("countdown", "eigen", datum="2020-01-01"))[1] and not s.bauen(f("countdown", "eigen", name="Urlaub", datum="2027-02-11"))[1]
+    assert sm.mit_wetter(f("uhr", "wetter")) and not sm.mit_wetter(f("uhr"))
+    assert all((Path(m.__file__).parent / "static" / "vorlagen" / (x + ".png")).exists() for x in ("uhr", "jahr", "warnung", "pegel-latte", "countdown-feiertag"))
+    assert [" ".join(tafeln.in_worten(t0.replace(hour=h, minute=mi))) for h, mi in ((16, 42), (12, 28), (0, 58), (13, 0))] == ["zwanzig vor fünf", "halb eins", "ein Uhr", "ein Uhr"]

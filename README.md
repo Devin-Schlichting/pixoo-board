@@ -1,6 +1,6 @@
 # LED Control
 
-Web-App für den Divoom Pixoo 64 und auf Wunsch einen zweiten Bildschirm (iDotMatrix 64×64): Wetter (DWD), Gezeiten der Weser, Apple Kalender, Uhr, eigene Bilder und GIFs als Diashow.
+Web-App für den Divoom Pixoo 64 und auf Wunsch einen zweiten Bildschirm (iDotMatrix 64×64): Wetter (DWD), Gezeiten der Weser, Apple Kalender, Uhren, Sonne und Mond, Countdown, eigene Bilder und GIFs als Diashow.
 
 ## Installieren
 

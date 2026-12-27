@@ -130,7 +130,7 @@ def mosmix_lesen(roh: bytes, lat: float, lon: float) -> list[dict]:
     werte = {}
     for f in baum.iter(d + "Forecast"):
         name = f.get(d + "elementName")
-        if name in ("TTT", "FF", "DD", "N", "ww", "RR1c", "R101"):
+        if name in ("TTT", "FF", "DD", "N", "ww", "RR1c", "R101", "FX1"):
             werte[name] = [None if x == "-" else float(x) for x in f.find(d + "value").text.split()]
     erg = []
     for i, t in enumerate(zeiten):
@@ -138,6 +138,7 @@ def mosmix_lesen(roh: bytes, lat: float, lon: float) -> list[dict]:
         erg.append({"zeit": t, "temperature": None if w.get("TTT") is None else round(w["TTT"] - 273.15, 1),
                     "precipitation": w.get("RR1c"), "precipitation_probability": w.get("R101"),
                     "wind": None if w.get("FF") is None else w["FF"] * 3.6, "richtung": w.get("DD"),
+                    "boeen": None if w.get("FX1") is None else w["FX1"] * 3.6,
                     "icon": _stunden_icon(w.get("ww"), w.get("RR1c"), w.get("N"), _hell(lat, lon, t))})
     if not erg:
         raise ValueError("Vorhersage ist leer")
@@ -319,6 +320,9 @@ async def laden(lat: float, lon: float, zone) -> dict:
     # Woher der Wind kommt, in Grad
     erg["richtung"] = wind[2] if wind and wind[2] is not None else nah["richtung"]
     erg["icon"] = nah["icon"]
+    erg["boeen"] = nah.get("boeen")
+    erg["stunden"] = [{"um": s["zeit"].timestamp(), "t": s["temperature"], "regen": s["precipitation_probability"]}
+                      for s in stunden if s["temperature"] is not None and -3600 < (s["zeit"] - jetzt).total_seconds() < 20 * 3600]
     erg["quelle"] = f"Vorhersage vom DWD für {_wo(st)}" + (", wie in der WarnWetter-App." if app else ".")
     erg["messung"] = (f"Temperatur gemessen in {_wo(temp[1])}" if temp else "Temperatur aus der Vorhersage") + \
         (f", Wind in {_wo(wind[1])}. " if wind else ", Wind aus der Vorhersage. ")

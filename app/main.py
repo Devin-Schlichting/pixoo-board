@@ -7,10 +7,10 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-from . import divoom, idm_galerie, kalender, pixoo, symbole, update, wetter
+from . import bild, divoom, himmel, idm_galerie, kalender, pixoo, symbole, update, wetter
 from .medien import MAX_BYTES, MedienFehler
 from .pixoo import GALERIE
-from .schau import Schau, in_nacht, jetzt
+from .schau import PEGEL, Schau, in_nacht, jetzt, mit_wetter
 from .speicher import Speicher, neue_id, nur_pixoo
 from .zwei import Zwei
 
@@ -60,9 +60,12 @@ class Ort(BaseModel):
     hoehe: float = 0
 
 
+FARBE = "^(" + "|".join(bild.PALETTE) + ")?$"
+
+
 class Folie(BaseModel):
     id: str = ""
-    typ: Literal["wetter", "kalender", "uhr", "bild", "divoom", "warnung", "pegel"]
+    typ: Literal["wetter", "kalender", "uhr", "bild", "divoom", "warnung", "pegel", "himmel", "countdown", "jahr"]
     aktiv: bool = True
     dauer: int = Field(10, ge=3, le=3600)
     ansicht: str = Field("", max_length=300)
@@ -70,10 +73,15 @@ class Folie(BaseModel):
     ort: Ort | None = None
     leer_ueberspringen: bool = False
     ort_zeigen: bool = True
+    farbe_zahl: str = Field("", pattern=FARBE)
+    farbe_text: str = Field("", pattern=FARBE)
+    datum: str = Field("", pattern=r"^(\d{4}-\d\d-\d\d)?$")      # eigener Countdown
+    jaehrlich: bool = False
 
 
-ANSICHTEN = {"pegel": ("brake",), "warnung": ("",), "wetter": ("jetzt", "tage"), "uhr": ("",),
-             "kalender": ("heute", "morgen", "zwei", "woche")}
+ANSICHTEN = {"pegel": ("brake", "countdown", "latte"), "warnung": ("",), "wetter": ("jetzt", "tage", "stunden", "wind"), "uhr": ("", "zeiger", "worte", "wetter", "gross"),
+             "kalender": ("heute", "morgen", "zwei", "woche", "naechster", "monat"), "himmel": ("sonne", "mond"), "countdown": tuple(himmel.ZIELE), "jahr": ("",)}
+MIT_ORT = ("wetter", "warnung", "uhr", "himmel")
 
 
 class Nacht(BaseModel):
@@ -137,7 +145,7 @@ def _quellen(folien) -> dict:
         if f["typ"] == "wetter" and f["ort"]:
             w = (schau.wetter.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("daten") or {}
             erg[f["id"]] = (w.get("messung", "") if f["ansicht"] == "jetzt" else "") + w.get("quelle", "")
-        if f["typ"] == "pegel" and (p := (schau.pegel.get(f["ansicht"]) or {}).get("daten")):
+        if f["typ"] == "pegel" and (p := (schau.pegel.get(PEGEL) or {}).get("daten")):
             erg[f["id"]] = (f"Lage an der Nordsee: {p['lage']}. " if p["lage"] else "") + p["text"] + \
                 " Höhen über Pegelnull. Messwert: PEGELONLINE (WSV), Vorhersage: BSH."
     return erg
@@ -148,10 +156,10 @@ def status():
     d, schau = D(), S()
     quellen = {k: {"fehler": e["fehler"], "um": e["um"]} for k, e in schau.termine.items()}
     orte = {f["id"]: (schau.wetter.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("fehler", "")
-            for f in d["folien"] if f["typ"] == "wetter" and f["ort"]}
+            for f in d["folien"] if mit_wetter(f)}
     orte |= {f["id"]: (schau.warnungen.get((f["ort"]["lat"], f["ort"]["lon"])) or {}).get("fehler", "")
              for f in d["folien"] if f["typ"] == "warnung" and f["ort"]}
-    orte |= {f["id"]: (schau.pegel.get(f["ansicht"]) or {}).get("fehler", "") for f in d["folien"] if f["typ"] == "pegel"}
+    orte |= {f["id"]: (schau.pegel.get(PEGEL) or {}).get("fehler", "") for f in d["folien"] if f["typ"] == "pegel"}
     return {"stand": sp.stand, "bilder": schau.bild.height // 64, "tempo": schau.tempo, "ladezeit": schau.ladezeit, "version": schau.version, "folie": schau.folie_id, "seite": schau.seite, "seiten": schau.seiten,
             "pause": d["pause"],
             "nacht": d["pixoo"]["nacht"].get("art", "aus") if in_nacht(d["pixoo"]["nacht"], jetzt()) else "",
@@ -190,7 +198,7 @@ def folien_setzen(folien: Annotated[list[Folie], Field(max_length=40)]):
                 raise HTTPException(422, "Das kann nur der Divoom anzeigen")
         elif e["ansicht"] not in ANSICHTEN[f.typ]:
             e["ansicht"] = ANSICHTEN[f.typ][0]
-        if f.typ in ("wetter", "warnung") and not e["ort"]:
+        if f.typ in MIT_ORT and not e["ort"]:
             e["ort"] = dict(sp.daten["ort"])
         if not e["id"] or e["id"] in ids:
             e["id"] = neue_id()
@@ -237,7 +245,7 @@ def ort_setzen(o: Ort):
     sp.daten["ort"] = o.model_dump()
     for wo in (sp.daten, sp.daten["zwei"]):
         for f in wo["folien"] if wo else ():
-            if f["typ"] in ("wetter", "warnung"):
+            if f["typ"] in MIT_ORT:
                 f["ort"] = dict(sp.daten["ort"])
     sp.sichern()
     schau.neu_laden(wetter_=True)

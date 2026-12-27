@@ -3,7 +3,7 @@ import asyncio, json, logging, os, time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from PIL import Image
-from . import bild, divoom, kalender, pegel, symbole, wetter
+from . import bild, divoom, himmel, kalender, pegel, symbole, tafeln, wetter
 from .medien import Medien
 from .pixoo import Pixoo, PixooFehler, verkleinern
 
@@ -13,6 +13,7 @@ ZONE = ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
 WETTER_ALLE, KALENDER_ALLE, WARNUNG_ALLE = 15 * 60, 5 * 60, 5 * 60
 WETTER_MAX_ALT = 3 * 3600
 PEGEL_ALLE = 3 * 60
+PEGEL = "brake"
 
 
 def jetzt() -> datetime:
@@ -24,6 +25,10 @@ def in_nacht(n: dict, t: datetime) -> bool:
         return False
     u = t.strftime("%H:%M")
     return n["von"] <= u < n["bis"] if n["von"] < n["bis"] else u >= n["von"] or u < n["bis"]
+
+
+def mit_wetter(f: dict) -> bool:
+    return bool(f["ort"]) and (f["typ"] == "wetter" or f["typ"] == "uhr" and f["ansicht"] == "wetter")
 
 
 class Schau:
@@ -105,7 +110,7 @@ class Schau:
         self.wetter, self.warnungen, self.pegel = wetter_, warn, stand
 
     async def _wetter_holen(self):
-        orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self._alle_folien() if f["typ"] == "wetter" and f["ort"]}
+        orte = {(f["ort"]["lat"], f["ort"]["lon"]) for f in self._alle_folien() if mit_wetter(f)}
         for alt in set(self.wetter) - orte:
             del self.wetter[alt]
         for ort in orte:
@@ -121,7 +126,7 @@ class Schau:
                 e["fehler"] = str(x)
 
     async def _pegel_holen(self):
-        gebraucht = {f["ansicht"] for f in self._alle_folien() if f["typ"] == "pegel"}
+        gebraucht = {PEGEL for f in self._alle_folien() if f["typ"] == "pegel"}
         for alt in set(self.pegel) - gebraucht:
             del self.pegel[alt]
         for k in gebraucht:
@@ -167,7 +172,7 @@ class Schau:
                 continue
             e["versuch"] = time.time()
             try:
-                e["liste"] = await asyncio.to_thread(kalender.laden, q, heute, heute + timedelta(days=9), ZONE)
+                e["liste"] = await asyncio.to_thread(kalender.laden, q, heute, heute + timedelta(days=32), ZONE)
                 e["um"], e["fehler"] = time.time(), ""
             except kalender.KalenderFehler as x:
                 e["fehler"] = str(x)
@@ -204,7 +209,7 @@ class Schau:
 
     # ---------- Folien ----------
     def _tage(self, ansicht: str, heute: date) -> list[date]:
-        von, n = {"heute": (0, 1), "morgen": (1, 1), "zwei": (0, 2), "woche": (0, 7)}[ansicht]
+        von, n = {"heute": (0, 1), "morgen": (1, 1), "zwei": (0, 2), "woche": (0, 7), "monat": (0, 32)}[ansicht]
         return [heute + timedelta(days=von + i) for i in range(n)]
 
     def _kalender_tage(self, ansicht, t):
@@ -235,9 +240,38 @@ class Schau:
 
     def bauen(self, f: dict) -> tuple[list, bool]:
         """Seiten einer Folie und ob sie leer ist."""
+        marke = bild.WAHL.set((bild.PALETTE.get(f.get("farbe_zahl")), bild.PALETTE.get(f.get("farbe_text"))) if f["typ"] != "warnung" else (None, None))
+        try:
+            return self._bauen(f)
+        finally:
+            bild.WAHL.reset(marke)
+
+    def _naechster(self, t) -> dict | None:
+        """Der naechste Termin, der noch nicht angefangen hat"""
+        return min((x for e in self.termine.values() for x in e["liste"] if x["start"] > t), key=lambda x: (x["start"], x["ganztag"], x["titel"]), default=None)
+
+    def _bauen(self, f: dict) -> tuple[list, bool]:
         t = jetzt()
+        minute = t.replace(second=0, microsecond=0)
         if f["typ"] == "uhr":
-            return bild.uhr(t), False
+            if f["ansicht"] == "wetter":
+                e = self.wetter.get((f["ort"]["lat"], f["ort"]["lon"])) if f["ort"] else None
+                daten = e["daten"] if e and time.time() - e["um"] < WETTER_MAX_ALT else None
+                return self._bewegt(f["id"], (minute, e and e["um"]), lambda **p: [tafeln.uhr_wetter(t, daten, **p)]), False
+            uhr = {"zeiger": tafeln.uhr_zeiger, "worte": tafeln.uhr_worte, "gross": tafeln.uhr_gross}.get(f["ansicht"])
+            return [uhr(t)] if uhr else bild.uhr(t), False
+        if f["typ"] == "himmel":
+            if f["ansicht"] == "mond":
+                return [tafeln.mond(*himmel.mond(t), himmel.vollmond(t.date(), ZONE))], False
+            o = f["ort"] or self.d["ort"]
+            return [tafeln.sonne(*himmel.sonne(t.date(), o["lat"], o["lon"], ZONE), t)], False
+        if f["typ"] == "jahr":
+            return [tafeln.jahr(t.date())], False
+        if f["typ"] == "countdown":
+            z = himmel.ziel(f["ansicht"], t.date(), f.get("name", ""), f.get("datum", ""), f.get("jaehrlich", False))
+            if not z:
+                return bild.hinweis("Countdown", "Schon vorbei" if f.get("datum") else "Bitte ein Datum wählen"), True
+            return self._bewegt(f["id"], (z, t.date()), lambda **p: [tafeln.countdown(*z, t.date(), **p)]), False
         if f["typ"] == "warnung":
             if not f["ort"]:
                 return bild.hinweis("Warnungen", "Bitte einen Ort wählen"), False
@@ -260,33 +294,47 @@ class Schau:
                 return bild.hinweis("Wetter", "Bitte einen Ort wählen"), False
             e = self.wetter.get((f["ort"]["lat"], f["ort"]["lon"]))
             if e and e["daten"] and time.time() - e["um"] < WETTER_MAX_ALT:
+                if f["ansicht"] == "stunden":
+                    return [tafeln.stunden(e["daten"], t)], False
+                if f["ansicht"] == "wind":
+                    return [tafeln.wind(e["daten"])], False
                 name = f["ort"]["name"] if f.get("ort_zeigen", True) else ""
                 return self._bewegt(f["id"], (e["um"], name, f["ansicht"], t.date()),
                                     lambda **p: bild.wetter(e["daten"], name, f["ansicht"], t.date(), **p)), False
             return bild.hinweis("Wetter", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
         if f["typ"] == "pegel":
-            e = self.pegel.get(f["ansicht"])
+            e = self.pegel.get(PEGEL)
             if e and e["daten"] and time.time() - e["um"] < WETTER_MAX_ALT:
-                return self._bewegt(f["id"], (e["um"], t.replace(second=0, microsecond=0)),
-                                    lambda **p: bild.pegel(e["daten"], pegel.PEGEL[f["ansicht"]]["name"], t, **p)), False
+                male = {"countdown": lambda **p: [tafeln.weser_countdown(e["daten"], t, **p)], "latte": lambda **p: [tafeln.latte(e["daten"], t, **p)]}.get(
+                    f["ansicht"], lambda **p: bild.pegel(e["daten"], pegel.PEGEL[PEGEL]["name"], t, **p))
+                return self._bewegt(f["id"], (f["ansicht"], e["um"], minute), male), False
             return bild.hinweis("Weser", e["fehler"] if e and e["fehler"] else "Wird geladen"), False
+        if f["ansicht"] == "monat" and not self.d["kalender"]:
+            return [tafeln.monat(t.date(), set())], False
         if not self.d["kalender"]:
             return bild.hinweis("Kalender", "Noch nicht verbunden"), True
         stand = [self.termine.get(k["id"]) for k in self.d["kalender"]]
         if not any(s and s["um"] for s in stand):
             kaputt = any(s and s["fehler"] for s in stand)
             return bild.hinweis("Kalender", "Nicht erreichbar" if kaputt else "Wird geladen"), False
+        if f["ansicht"] == "monat":
+            belegt = {tag for tag, l in self._kalender_tage("monat", t) if l}
+            return [tafeln.monat(t.date(), belegt)], False
+        if f["ansicht"] == "naechster":
+            x = self._naechster(t)
+            return ([tafeln.naechster(x, t)], False) if x else (bild.hinweis("Kalender", "Keine Termine"), True)
         tage = self._kalender_tage(f["ansicht"], t)
         ist_leer = not any(e for _, e in tage)
         if f["ansicht"] == "woche":
-            return bild.woche(tage, t.date(), bild.BLAU), ist_leer
+            return bild.woche(tage, t.date(), bild.akzent()), ist_leer
         return self._bewegt(f["id"], (repr(tage), t.date()),
-                            lambda **p: bild.liste(tage, t.date(), bild.BLAU, "Keine Termine", "kalender", **p)), ist_leer
+                            lambda **p: bild.liste(tage, t.date(), bild.akzent(), "Keine Termine", "kalender", **p)), ist_leer
 
     def _bewegt(self, wer: str, stand, zeichne) -> list:
         """Seiten mit bewegten Symbolen. Alle Phasen zu zeichnen dauert, deshalb nur bei neuem Stand."""
         if not self.d["pixoo"].get("wetter_bewegt", True):
             return zeichne()
+        stand = (stand, bild.WAHL.get())
         if self.gezeichnet.get(wer, (None,))[0] != stand:
             self.gezeichnet[wer] = (stand, bild.bewegt(lambda p: zeichne(phase=p)))
         return self.gezeichnet[wer][1]
@@ -303,7 +351,7 @@ class Schau:
             e = self.wetter.get((f["ort"]["lat"], f["ort"]["lon"]))
             return not e or not e["fehler"] and (not e["daten"] or time.time() - e["um"] >= WETTER_MAX_ALT)
         if f["typ"] == "pegel":
-            e = self.pegel.get(f["ansicht"])
+            e = self.pegel.get(PEGEL)
             return not e or not e["fehler"] and (not e["daten"] or time.time() - e["um"] >= WETTER_MAX_ALT)
         if f["typ"] == "kalender" and self.d["kalender"]:
             stand = [self.termine.get(k["id"]) for k in self.d["kalender"]]

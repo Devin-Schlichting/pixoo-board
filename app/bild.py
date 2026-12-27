@@ -1,5 +1,6 @@
 """Zeichnet die Folien als 64x64-Bilder."""
 import math, unicodedata
+from contextvars import ContextVar
 from datetime import date, datetime
 from pathlib import Path
 from fontTools.ttLib import TTFont
@@ -7,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 from . import pegel as pg, symbole, zeichen
 
 B = 64
-_ttf = Path(__file__).parent / "fonts" / "Tiny5.ttf"
+_ttf = Path(__file__).parent / "fonts" / "LED5.ttf"
 SCHRIFT = ImageFont.truetype(str(_ttf), 8)
 ZEICHEN = set(TTFont(_ttf).getBestCmap())
 
@@ -27,6 +28,29 @@ ZIFFERN = {
     ",": "0 0 0 0 0 1 1",
     "%": "11001 11001 00010 00100 01000 10011 10011",
 }
+
+
+# Selbst gewaehlte Farben der laufenden Folie: (Zahlen, Schrift), sonst None
+WAHL = ContextVar("farben", default=(None, None))
+PALETTE = {"weiss": WEISS, "tuerkis": TUERKIS, "blau": BLAU, "lila": (170, 120, 255), "rosa": (255, 110, 170),
+           "rot": ROT, "orange": ORANGE, "gelb": GELB, "gruen": (90, 210, 90)}
+
+
+def _gewaehlt(farbe, wahl):
+    return farbe if wahl is None else tuple(round(k * .7) for k in wahl) if farbe == GRAU else wahl
+
+
+def zahl(farbe):
+    return _gewaehlt(farbe, WAHL.get()[0])
+
+
+def schrift(farbe):
+    """Nur normale Schrift umfaerben. Farben mit Bedeutung (Termine, Warnungen, Boeen) bleiben."""
+    return _gewaehlt(farbe, WAHL.get()[1]) if farbe in (WEISS, GRAU, TUERKIS) else farbe
+
+
+def akzent(farbe=BLAU):
+    return WAHL.get()[1] or farbe
 
 
 def sauber(text: str) -> str:
@@ -84,9 +108,10 @@ class Flaeche:
             x -= breite(t)
         elif mitte:
             x -= breite(t) // 2
-        self.d.text((x, y - 2), t, farbe, SCHRIFT)
+        self.d.text((x, y - 2), t, schrift(farbe), SCHRIFT)
 
-    def gross(self, x, y, t, farbe=WEISS, s=2):
+    def gross(self, x, y, t, farbe=WEISS, s=2, als_schrift=False):
+        farbe = schrift(farbe) if als_schrift and WAHL.get()[1] else zahl(farbe)
         for z in t:
             for j, reihe in enumerate(ZIFFERN[z].split()):
                 for i, p in enumerate(reihe):

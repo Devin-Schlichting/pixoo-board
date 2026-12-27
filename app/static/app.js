@@ -1,8 +1,20 @@
 "use strict";
 const $ = (s, w = document) => w.querySelector(s);
-const NAMEN = {wetter: "Wetter", kalender: "Kalender", uhr: "Uhr", warnung: "Unwetter", pegel: "Weser", bild: "Bild", divoom: "Divoom"};
+const NAMEN = {wetter: "Wetter", kalender: "Kalender", uhr: "Uhr", warnung: "Unwetter", pegel: "Weser", bild: "Bild", divoom: "Divoom", himmel: "Himmel", countdown: "Countdown", jahr: "Woche und Jahr"};
 const BEREICHE = {empfohlen: "Empfohlene Bilder", favoriten: "Meine Favoriten", abos: "Meine Abos", album: "Mein Album"};
-const ANSICHT = {wetter: {jetzt: "Heute", tage: "3 Tage"}, kalender: {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche"}, uhr: {}, warnung: {}, pegel: {brake: ""}};
+const ANSICHT = {
+  uhr: {"": "Digital", zeiger: "Zeiger", worte: "In Worten", wetter: "Mit Wetter", gross: "Groß"},
+  wetter: {jetzt: "Heute", tage: "3 Tage", stunden: "Stündlich", wind: "Wind"}, himmel: {sonne: "Sonne", mond: "Mond"}, warnung: {},
+  kalender: {heute: "Nur heute", morgen: "Nur morgen", zwei: "Heute und morgen", woche: "Ganze Woche", naechster: "Nächster Termin", monat: "Monat"},
+  countdown: {feiertag: "Nächster Feiertag", weihnachten: "Weihnachten", silvester: "Silvester", ostern: "Ostern", wochenende: "Wochenende", eigen: "Eigenes Datum"}, jahr: {},
+  pegel: {brake: "Kurve", countdown: "Countdown", latte: "Pegellatte"}};
+// Was "Folie hinzufuegen" anbietet: [Typ, Ansicht, Name, falls er vom Namen der Ansicht abweicht]
+const REGAL = {"Uhr": [["uhr", ""], ["uhr", "gross"], ["uhr", "zeiger"], ["uhr", "worte"], ["uhr", "wetter"]],
+  "Wetter und Himmel": [["wetter", "jetzt"], ["wetter", "tage"], ["wetter", "stunden"], ["wetter", "wind"], ["warnung", "", "Unwetter"], ["himmel", "sonne"], ["himmel", "mond"]],
+  "Kalender": [["kalender", "zwei"], ["kalender", "woche"], ["kalender", "naechster"], ["kalender", "monat"], ["countdown", "feiertag", "Countdown"], ["jahr", "", "Woche und Jahr"]],
+  "Weser": [["pegel", "brake"], ["pegel", "countdown"], ["pegel", "latte"]]};
+const PALETTE = {"": ["Standard", ""], weiss: ["Weiß", "#fff"], tuerkis: ["Türkis", "#3cdcbe"], blau: ["Blau", "#46aaff"], lila: ["Lila", "#aa78ff"], rosa: ["Rosa", "#ff6eaa"],
+  rot: ["Rot", "#ff4646"], orange: ["Orange", "#ff8c28"], gelb: ["Gelb", "#ffc828"], gruen: ["Grün", "#5ad25a"]};
 const ORTE = ["bildschirme", "galerie", "termine", "einstellungen"];
 // Z[n] = Einstellungen, S[n] = aktueller Zustand von Bildschirm n (1 = Divoom, 2 = iDotMatrix)
 let Z = {}, S = {}, schirm = 1, ort = "bildschirme", tick = 0, zieht = false;
@@ -140,7 +152,7 @@ const speichereFolien = async (n = schirm) => {
   catch (e) { melde(e.message); Z[n] = await api("GET", "zustand", null, n); }
   finally { if (n === schirm) zeigeFolien(); }
 };
-const kurzinfo = f => !f.aktiv ? "Ausgeschaltet" : [ANSICHT[f.typ]?.[f.ansicht], f.typ === "warnung" && f.leer_ueberspringen ? "Nur bei Warnung" : "", f.dauer + " Sek."].filter(Boolean).join(", ");
+const kurzinfo = f => !f.aktiv ? "Ausgeschaltet" : [f.typ === "countdown" && f.ansicht === "eigen" ? f.name || "Datum fehlt noch" : ANSICHT[f.typ]?.[f.ansicht], f.typ === "warnung" && f.leer_ueberspringen ? "Nur bei Warnung" : "", f.dauer + " Sek."].filter(Boolean).join(", ");
 function schiebe(id, um) {
   const i = F().findIndex(f => f.id === id), neu = i + um;
   if (neu < 0 || neu >= F().length) return;
@@ -202,9 +214,15 @@ function zeigeFolien() {
     const felder = el("div", {className: "felder", id: "felder-" + f.id, hidden: !auf},
       el("label", {}, "Dauer in Sekunden", el("input", {type: "number", min: 3, max: 3600, value: f.dauer, onchange: e => { f.dauer = Math.min(3600, Math.max(3, Math.round(+e.target.value) || 10)); speichereFolien(); }})),
       arten.length > 1 ? el("label", {}, "Zeigt", el("select", {onchange: e => { f.ansicht = e.target.value; speichereFolien(); }}, ...arten.map(([k, v]) => el("option", {value: k, selected: k === f.ansicht}, v)))) : null,
+      ...(f.typ === "countdown" && f.ansicht === "eigen" ? [
+        el("label", {}, "Worauf?", el("input", {value: f.name ?? "", maxLength: 40, placeholder: "Urlaub", onchange: e => { f.name = e.target.value.trim(); speichereFolien(); }})),
+        el("label", {}, "Wann?", el("input", {type: "date", value: f.datum ?? "", onchange: e => { f.datum = e.target.value; speichereFolien(); }})),
+        schalter(!!f.jaehrlich, "Jedes Jahr wieder, zum Beispiel für Geburtstage", an => { f.jaehrlich = an; speichereFolien(); })] : []),
+      ...(bunt(f) ? [farbwahl(f, "farbe_zahl", "Zahlen"), farbwahl(f, "farbe_text", "Schrift"),
+        F().filter(bunt).length > 1 ? el("button", {type: "button", className: "still", onclick: () => { for (const x of F().filter(bunt)) { x.farbe_zahl = f.farbe_zahl ?? ""; x.farbe_text = f.farbe_text ?? ""; } speichereFolien().then(() => melde("Farben übernommen")); }}, "Farben für alle Folien übernehmen") : null] : []),
+      f.typ === "wetter" && ["jetzt", "tage"].includes(f.ansicht) ? schalter(f.ort_zeigen !== false, "Ortsname auf dem Bildschirm", an => { f.ort_zeigen = an; speichereFolien(); }) : null,
+      ["kalender", "warnung", "countdown"].includes(f.typ) || f.typ === "bild" && f.ansicht === "alle" ? schalter(f.leer_ueberspringen, "Überspringen, wenn es nichts zu zeigen gibt", an => { f.leer_ueberspringen = an; speichereFolien(); }) : null,
       el("button", {className: "still rot", onclick: () => { F().splice(F().indexOf(f), 1); offen.delete(f.id); speichereFolien(); }}, "Entfernen"),
-      f.typ === "wetter" ? schalter(f.ort_zeigen !== false, "Ortsname auf dem Bildschirm", an => { f.ort_zeigen = an; speichereFolien(); }) : null,
-      ["kalender", "warnung"].includes(f.typ) || f.typ === "bild" && f.ansicht === "alle" ? schalter(f.leer_ueberspringen, "Überspringen, wenn es nichts zu zeigen gibt", an => { f.leer_ueberspringen = an; speichereFolien(); }) : null,
       el("p", {className: "quelle leise", hidden: true}));
     const li = el("li", {className: f.aktiv ? "" : "aus", "data-id": f.id},
       el("div", {className: "vorn"},
@@ -223,12 +241,20 @@ function zeigeFolien() {
   if (!F().length) $("#folien").append(el("li", {className: "leise"}, "Noch keine Folien. Solange läuft die Uhr."));
   if (S[schirm]) zeigeStand();
 }
-$("#kacheln").append(...["wetter", "warnung", "pegel", "kalender", "uhr", "galerie"].map(typ => el("button", {type: "button", onclick: () => {
+const bunt = f => !["bild", "divoom", "warnung"].includes(f.typ);
+$("#kacheln").append(...Object.entries(REGAL).flatMap(([gruppe, liste]) => [el("h3", {}, gruppe), el("div", {className: "kacheln"}, ...liste.map(([typ, ansicht, name]) => el("button", {type: "button", onclick: () => {
   $("#b-neu").click();
-  if (typ === "galerie") return geh("galerie");
-  F().push({id: "", typ, aktiv: true, dauer: 10, ansicht: Object.keys(ANSICHT[typ])[0] ?? "", ort: null, leer_ueberspringen: typ === "warnung"});
+  F().push({id: "", typ, aktiv: true, dauer: 10, ansicht, ort: null, leer_ueberspringen: ["warnung", "countdown"].includes(typ) || ansicht === "naechster", ...neueFarben()});
   speichereFolien().then(() => { const id = F().at(-1)?.id; if (id) { offen.add(id); zeigeFolien(); $("#folien").lastElementChild.scrollIntoView({block: "nearest"}); } });
-}}, el("img", {src: `vorlagen/${typ}.gif`, alt: ""}), NAMEN[typ] ?? "Galerie")));
+}}, el("img", {src: `vorlagen/${typ}${ansicht && "-" + ansicht}.png`, alt: "", loading: "lazy"}), name ?? ANSICHT[typ][ansicht])))]),
+  el("button", {type: "button", className: "still", onclick: () => { $("#b-neu").click(); geh("galerie"); }}, "Oder ein Bild aus der Galerie nehmen"));
+// Haben alle Folien dieselben Farben, bekommt eine neue sie auch
+function neueFarben() {
+  const l = F().filter(bunt), gleich = k => l.length > 1 && l.every(f => (f[k] ?? "") === (l[0][k] ?? "")) ? l[0][k] ?? "" : "";
+  return {farbe_zahl: gleich("farbe_zahl"), farbe_text: gleich("farbe_text")};
+}
+const farbwahl = (f, feld, name) => el("div", {className: "farben", role: "group", "aria-label": name}, el("span", {}, name), ...Object.entries(PALETTE).map(([k, [titel, c]]) =>
+  el("button", {type: "button", className: "farbe" + (k ? "" : " keine"), style: c && "background:" + c, title: titel, "aria-label": titel, "aria-pressed": String((f[feld] ?? "") === k), onclick: () => { f[feld] = k; speichereFolien(); }})));
 const klappe = (knopf, was) => { $(knopf).onclick = () => { const auf = $(was).hidden; $(was).hidden = !auf; $(knopf).setAttribute("aria-expanded", auf); }; };
 klappe("#b-neu", "#auswahl"); klappe("#b-kal", "#kal-neu");
 
