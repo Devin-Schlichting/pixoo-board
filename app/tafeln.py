@@ -35,38 +35,46 @@ def uhr_zeiger(t: datetime) -> Image.Image:
     return f.bild
 
 
-WORT = ["zwölf", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf"]
+EINER = ["null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf", "dreizehn", "vierzehn", "fünfzehn",
+         "sechzehn", "siebzehn", "achtzehn", "neunzehn"]
+ZEHNER = ["", "", "zwanzig", "dreißig", "vierzig", "fünfzig"]
 
 
-def in_worten(t: datetime) -> list[str]:
-    m = (t.hour * 60 + t.minute + 2) // 5 * 5
-    h, m = m // 60 % 12, m % 60
-    vor, nun = {0: ([], 0), 5: (["fünf", "nach"], 0), 10: (["zehn", "nach"], 0), 15: (["viertel", "nach"], 0), 20: (["zwanzig", "nach"], 0), 25: (["fünf", "vor", "halb"], 1),
-                30: (["halb"], 1), 35: (["fünf", "nach", "halb"], 1), 40: (["zwanzig", "vor"], 1), 45: (["viertel", "vor"], 1), 50: (["zehn", "vor"], 1), 55: (["fünf", "vor"], 1)}[m]
-    stunde = WORT[(h + nun) % 12]
-    return [*vor, stunde] if m else ["ein" if stunde == "eins" else stunde, "Uhr"]
+def zahlwort(n: int) -> list[str]:
+    """Bis 59, lange Zahlen in zwei Teilen: ["zweiund", "vierzig"]"""
+    if n < 20:
+        return [EINER[n]]
+    return ([("ein" if n % 10 == 1 else EINER[n % 10]) + "und"] if n % 10 else []) + [ZEHNER[n // 10]]
+
+
+def _wortbild(t: str, s: int) -> Image.Image:
+    g = Image.new("1", (64, 12))
+    d = ImageDraw.Draw(g)
+    d.fontmode = "1"
+    d.text((0, 0), t, 1, SCHRIFT)
+    g = g.crop(g.getbbox())
+    return g.resize((g.width * s, g.height * s), Image.Resampling.NEAREST)
 
 
 def uhr_worte(t: datetime) -> Image.Image:
-    f, teile = Flaeche(), []
-    worte = in_worten(t)
-    stunde = len(worte) - (2 if worte[-1] == "Uhr" else 1)
-    for i, w in enumerate(worte):
-        klein = w in ("vor", "nach", "Uhr")
-        g = Image.new("1", (64, 12))
-        d = ImageDraw.Draw(g)
-        d.fontmode = "1"
-        d.text((0, 0), w, 1, SCHRIFT)
-        g = g.crop(g.getbbox())
-        s = 1 if klein else 2
-        teile.append((g.resize((g.width * s, g.height * s), Image.Resampling.NEAREST),
-                      bild.schrift(GRAU) if klein else bild.zahl(TUERKIS if i == stunde else WEISS)))
-    luecke = 3 if len(teile) > 3 else 5
-    y = (53 - sum(g.height for g, _ in teile) - luecke * (len(teile) - 1)) // 2
+    """Auf die Minute genau: sechzehn Uhr zweiundvierzig"""
+    f = Flaeche()
+    stunde = ["ein"] if t.hour == 1 else zahlwort(t.hour)
+    zeilen = [(w, bild.zahl(WEISS)) for w in stunde] + [("Uhr", bild.schrift(GRAU))]
+    if t.minute:
+        zeilen += [(w, bild.zahl(TUERKIS) if not bild.WAHL.get()[1] else bild.schrift(WEISS)) for w in zahlwort(t.minute)]
+    teile = [(_wortbild(w, 1 if w == "Uhr" or breite(w) > 31 else 2), c) for w, c in zeilen]
+    hoehe = sum(g.height for g, _ in teile)
+    tag = hoehe + 2 * len(teile) <= 52           # fuer den Wochentag bleibt nicht immer Platz
+    platz = 54 if tag else 64
+    luecke = max(1, min(5, (platz - 2 - hoehe) // max(1, len(teile) - 1)))
+    y = (platz - hoehe - luecke * (len(teile) - 1)) // 2
     for g, farbe in teile:
-        f.bild.paste(farbe, (32 - g.width // 2, y, 32 - g.width // 2 + g.width, y + g.height), g)
+        x = 32 - g.width // 2
+        f.bild.paste(farbe, (x, y, x + g.width, y + g.height), g)
         y += g.height + luecke
-    f.text(32, 57, TAGE_LANG[t.weekday()], GRAU, mitte=True)
+    if tag:
+        f.text(32, 57, TAGE_LANG[t.weekday()], GRAU, mitte=True)
     return f.bild
 
 

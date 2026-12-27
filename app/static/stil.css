@@ -25,6 +25,8 @@ button.rot{color:#b3260c}
 button.breit{width:100%}
 button.pille{border-color:var(--rand)}button.pille[aria-pressed=true]{background:var(--wand);border-color:var(--wand);color:#fff}
 input:not([type=checkbox],[type=range]),select{min-height:44px;padding:0 14px;border-radius:10px;border:2px solid var(--rand);background:#fff;width:100%}
+/* Safari auf iPad und iPhone gibt diesen Feldern sonst eine eigene Breite und Hoehe */
+input[type=time],input[type=date]{appearance:none;-webkit-appearance:none;display:block;min-width:0;max-width:100%;text-align:left}input::-webkit-date-and-time-value{text-align:left;min-height:1.45em}
 input::placeholder{color:#5d7276}
 label{font-weight:600}
 input[type=checkbox]{appearance:none;flex:none;width:50px;height:30px;margin:0;border-radius:15px;cursor:pointer;background:radial-gradient(circle at center,#fff 11.5px,transparent 12.2px) no-repeat -10px 0/50px 30px var(--rand);transition:background-position .14s,background-color .14s}
@@ -155,7 +157,7 @@ input[type=range]{height:48px;background-size:var(--anteil,50%) 8px,100% 8px}inp
 #bilder{grid-template-columns:repeat(auto-fill,minmax(205px,1fr))}#bilder .name{font-size:19px}#bilder .ziele button{font-size:17px}
 .farben{gap:10px}.farben span{flex-basis:72px;font-size:17px}.farbe{width:42px;min-height:42px}
 .geraet,.geraet:hover,.farbe{min-height:0}.farbe{height:42px}
-.tag .zeit{flex-basis:126px}.deko{display:none}.wand{padding-top:26px}#geraete,#schilder{flex-basis:820px;gap:24px}.geraet,#schilder button{flex-basis:390px}
+.tag .zeit{flex-basis:126px}.geraet .rahmen{box-shadow:0 0 24px rgba(120,220,225,.22)}.deko{display:none}.wand{padding-top:26px}#geraete,#schilder{flex-basis:820px;gap:24px}.geraet,#schilder button{flex-basis:390px}
 }
 /* Tablet quer: links die Bildschirme mit Reglern, rechts die Folien */
 @media(min-width:900px) and (pointer:coarse) and (orientation:landscape){
@@ -163,7 +165,7 @@ body[data-ort=bildschirme]{display:grid;grid-template-columns:minmax(0,44fr) min
 [data-ort=bildschirme] :is(header,main,#o-bildschirme){display:contents}
 [data-ort=bildschirme] .kopf{grid-column:1/-1;max-width:none;margin:0;padding:8px 24px 0;background:var(--wand);color:#fff}
 [data-ort=bildschirme] #stoerung{grid-column:1/-1}
-[data-ort=bildschirme] #regal{grid-area:3/1;background:var(--wand)}
+[data-ort=bildschirme] #regal{grid-area:3/1;overflow:hidden;background:var(--wand)}
 [data-ort=bildschirme] .wand{padding:22px 18px 0}[data-ort=bildschirme] :is(#geraete,#schilder){gap:16px}[data-ort=bildschirme] .brett{padding:10px 18px}
 [data-ort=bildschirme] .seite{grid-area:4/1;align-self:start;margin:20px 18px 40px}
 [data-ort=bildschirme] .gross{grid-area:3/2/5/3;padding:22px 24px 60px}

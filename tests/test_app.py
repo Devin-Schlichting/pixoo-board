@@ -852,4 +852,7 @@ def test_neue_folien(tmp_path, monkeypatch):
     assert s.bauen(f("countdown", "eigen", datum="2020-01-01"))[1] and not s.bauen(f("countdown", "eigen", name="Urlaub", datum="2027-02-11"))[1]
     assert sm.mit_wetter(f("uhr", "wetter")) and not sm.mit_wetter(f("uhr"))
     assert all((Path(m.__file__).parent / "static" / "vorlagen" / (x + ".png")).exists() for x in ("uhr", "jahr", "warnung", "pegel-latte", "countdown-feiertag"))
-    assert [" ".join(tafeln.in_worten(t0.replace(hour=h, minute=mi))) for h, mi in ((16, 42), (12, 28), (0, 58), (13, 0))] == ["zwanzig vor fünf", "halb eins", "ein Uhr", "ein Uhr"]
+    assert [" ".join(tafeln.zahlwort(n)) for n in (0, 1, 16, 20, 21, 42, 57)] == ["null", "eins", "sechzehn", "zwanzig", "einund zwanzig", "zweiund vierzig", "siebenund fünfzig"]
+    for n in range(1440):      # jede Minute passt aufs Bild, nichts stoesst am Rand an
+        b = tafeln.uhr_worte(t0.replace(hour=n // 60, minute=n % 60)).getbbox()
+        assert b[0] >= 0 and b[2] <= 64 and b[3] <= 64
